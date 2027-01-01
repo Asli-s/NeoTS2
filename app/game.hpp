@@ -348,7 +348,6 @@ private:
     // Plays the plumbob above the menu's logo from its first frame, and shows the frame it is on.
     void playPlumbob();
     void showPlumbob();
-    void pickMenuSims();
     void setUpTiles();
     void readVideos();
     void dropVideos();

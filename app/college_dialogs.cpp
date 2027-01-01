@@ -1,12 +1,12 @@
 #include "college_dialogs.hpp"
 
 #include "content/ui_data.hpp"
+#include "corner_sims.hpp"
 #include "dialog_fills.hpp"
 #include "platform/platform.hpp"
 
 #include <array>
 #include <format>
-#include <random>
 
 namespace app {
 
@@ -42,8 +42,6 @@ constexpr std::size_t kDescriptionCharacters = 1000;  // the description box's m
 // Like the main menu, three tiles to a page, 4 apart, the row centered in the strip.
 constexpr std::size_t kPerPage = 3;
 constexpr int kTileGap = 4;
-// The Sim pictures in the upper left and lower right, each one of those its constants list.
-constexpr std::uint32_t kConstants = 0x4dc1dce2, kUpperLeftSim = 0x000000e1, kLowerRightSim = 0x000000e3;
 
 // The create dialogs.
 constexpr std::uint32_t kList = 0x00004000, kPicture = 0x000000c4, kDescription = 0xae9f3bce, kAllUsed = 0x8eb0383a,
@@ -96,31 +94,6 @@ std::string named(std::string text, const std::string& name) {
     return text;
 }
 
-// Picks each Sim picture from the ids its constants table lists after "kUpperLeft=" and "kLowerRight=". Which
-// one the game picks is not known yet.
-void pickSims(ts2::ui::Screen& screen, ts2::content::UiData& data, int root) {
-    std::mt19937 random(std::random_device{}());
-    for (const auto& line : screen.childTexts(screen.find(root, kConstants))) {
-        const auto eq = line.find('=');
-        const std::string name = eq == std::string::npos ? std::string{} : line.substr(0, eq);
-        const std::uint32_t target = name == "kUpperLeft" ? kUpperLeftSim : name == "kLowerRight" ? kLowerRightSim : 0;
-        std::vector<std::uint32_t> pictures;
-        for (std::size_t at = eq + 1; target != 0 && at < line.size();) {
-            const auto end = line.find(';', at);
-            const std::string id = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
-            if (!id.empty()) {
-                pictures.push_back(static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 16)));
-            }
-            at = end == std::string::npos ? line.size() : end + 1;
-        }
-        if (!pictures.empty()) {
-            if (auto picture = data.image(kImages, pictures[random() % pictures.size()])) {
-                screen.setImage(screen.find(root, target), std::move(*picture));
-            }
-        }
-    }
-}
-
 } // namespace
 
 bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
@@ -151,7 +124,7 @@ bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& 
         }
     }
     tick(screen);
-    pickSims(screen, data, chooser_);
+    showCornerSims(screen, data, chooser_);
     // Three tiles to a page: the neighborhood's colleges, then the plus tile.
     colleges_ = std::move(colleges);
     const int thumbs = screen.find(chooser_, kThumbs);

@@ -1,6 +1,7 @@
 #include "menu.hpp"
 #include "game.hpp"
 #include "game_shared.hpp"
+#include "corner_sims.hpp"
 #include "crash_handler.hpp"
 #include "cursors.hpp"
 #include "diagnostics.hpp"
@@ -42,7 +43,6 @@
 #include <future>
 #include <memory>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -88,7 +88,6 @@ int shownChild(const ts2::ui::Screen& screen, int parent, std::uint32_t id) {
     return found;
 }
 
-constexpr std::uint32_t kConstants = 0x4dc1dce2, kUpperLeftSim = 0x000000e1, kLowerRightSim = 0x000000e3;
 constexpr int kTileGap = 4;  // between neighborhood tiles
 
 // The window pixel of a point of the scene, none behind the camera.
@@ -226,7 +225,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     mostModesKeys_ = keyTable(ts2::ui::Accelerators::kMostModes);
     makeFamilyPicturePackages();
     setUpMenu();
-    pickMenuSims();
+    app::showCornerSims(screen_, data_, menu_);
     setUpTiles();
     showPage();
     assets_ = std::async(std::launch::async, [install] { return std::make_shared<ts2::scene::Assets>(install); }).share();
@@ -370,34 +369,6 @@ void Game::showPlumbob() {
     const int frame = plumbobFrames_->at(static_cast<std::uint32_t>(std::min<std::uint64_t>(ms, UINT32_MAX))).frame;
     const int w = screen_.width(plumbob_);
     screen_.setImagePart(plumbob_, {w * frame, 0, w * (frame + 1), std::min(screen_.height(plumbob_), screen_.imageSize(plumbob_)[1])});
-}
-
-// How the game picks the two Sims is not known yet.
-void Game::pickMenuSims() {
-    std::mt19937 random(static_cast<unsigned>(ts2::platform::ticksNs()));
-    for (const auto& line : screen_.childTexts(screen_.find(menu_, kConstants))) {
-        const auto eq = line.find('=');
-        if (eq == std::string::npos) {
-            continue;
-        }
-        const std::string name = line.substr(0, eq);
-        const std::uint32_t target = name == "kUpperLeft" ? kUpperLeftSim : name == "kLowerRight" ? kLowerRightSim : 0;
-        std::vector<std::uint32_t> pictures;
-        for (std::size_t at = eq + 1; at < line.size();) {
-            const auto end = line.find(';', at);
-            const std::string id = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
-            if (!id.empty()) {
-                pictures.push_back(static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 16)));
-            }
-            at = end == std::string::npos ? line.size() : end + 1;
-        }
-        if (target == 0 || pictures.empty()) {
-            continue;
-        }
-        if (auto picture = data_.image(kImages, pictures[random() % pictures.size()])) {
-            screen_.setImage(screen_.find(menu_, target), std::move(*picture));
-        }
-    }
 }
 
 void Game::setUpTiles() {
