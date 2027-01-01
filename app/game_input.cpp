@@ -2000,8 +2000,7 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
             lotAction(action);
             playKeySound(action, wasPaused);
         }
-    } else if (command == cmd::kNextSim && !e.repeat && tools) {
-        // Whether a held key goes on to more Sims in the game is not known yet.
+    } else if (command == cmd::kNextSim && tools) {
         lotLife_->selectNext();
         centreOnSim(lotLife_->selected());
     } else if (command == cmd::kCenterOnSim && !e.repeat && tools && lotUi_.liveMode()) {
@@ -2012,8 +2011,7 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         lotUi_.turnCatalogPage(static_cast<int>(binding.param));
     } else if ((command == cmd::kRaiseObject || command == cmd::kLowerObject) && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.raise(*lotLife_, command == cmd::kRaiseObject ? 1 : -1);
-    } else if (command == cmd::kNextSlot && !e.repeat && tools && buyHand_.carrying() && lotUi_.handMode()) {
-        // Whether a held key goes on to more slots in the game is not known yet.
+    } else if (command == cmd::kNextSlot && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.nextSlot(*lotLife_);
     } else if (command == cmd::kCancel && tools && lotUi_.inventoryHand()) {
         lotUi_.selectNoReward();
@@ -2030,11 +2028,9 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         takeAlbumSnapshot();
     } else if (command == cmd::kStoryEditor && !e.repeat && tools) {
         openStoryEditor();
-    } else if (command == cmd::kLotDayNight && !e.repeat && tools) {
+    } else if (command == cmd::kLotDayNight && !e.repeat && tools && lotUi_.buyOrBuild()) {
         toggleDayNight();
-    } else if ((command == cmd::kTopDownView || command == cmd::kCeilingView) && !e.repeat && tools &&
-               (lotUi_.mode() == app::LotUi::Mode::Buy || lotUi_.mode() == app::LotUi::Mode::Build)) {
-        // Whether these views work in live mode too is not known yet.
+    } else if ((command == cmd::kTopDownView || command == cmd::kCeilingView) && !e.repeat && tools && lotUi_.buyOrBuild()) {
         toggleLotCamera(command == cmd::kTopDownView ? LotCamera::TopDown : LotCamera::Ceiling);
     } else if ((command == cmd::kDesignTool || command == cmd::kEyedropperTool || command == cmd::kSledgehammer) && !e.repeat && tools &&
                lotUi_.buyOrBuild()) {

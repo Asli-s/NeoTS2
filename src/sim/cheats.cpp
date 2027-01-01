@@ -85,6 +85,7 @@ constexpr Command kCommands[] = {
     {"terrainType", "Changes terrain type (Temperate/Desert/Dirt/Concrete)"},
     {"unlockCareerRewards", "Unlocks all career reward objects for the selected sim."},
     {"vignette", "[centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."},
+    {"vsync", "[on|off] Enables/disables vertical sync - can improve performance, but will sometimes cause visual artifacts if off"},
 };
 
 // Commands of the game's makers that do nothing.
@@ -500,7 +501,8 @@ CheatResult runCommand(CheatProperties& properties, CheatLot* lot, const CheatWo
         return result;
     }
     constexpr std::pair<std::string_view, const char*> kSwitches[] = {
-        {"showHeadlines", "ShowHeadlines"}, {"AgeSimsCheat", "bAgeSimsCheat"}, {"addNeighborToFamilyCheat", "bAddNeighborToFamilyCheat"}};
+        {"showHeadlines", "ShowHeadlines"}, {"AgeSimsCheat", "bAgeSimsCheat"}, {"addNeighborToFamilyCheat", "bAddNeighborToFamilyCheat"},
+        {"vsync", "deviceVsynch"}};
     for (const auto& [command, property] : kSwitches) {
         if (sameNoCase(name, command)) {
             const auto on = args.size() >= 2 ? cheatSwitch(args[1], names) : std::nullopt;

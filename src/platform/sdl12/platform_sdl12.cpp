@@ -75,6 +75,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::Insert, SDLK_INSERT},
     {Key::Delete, SDLK_DELETE},
     {Key::Return, SDLK_RETURN},
+    {Key::Return, SDLK_KP_ENTER},
     {Key::Space, SDLK_SPACE},
     {Key::PageUp, SDLK_PAGEUP},
     {Key::PageDown, SDLK_PAGEDOWN},

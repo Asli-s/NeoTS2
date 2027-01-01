@@ -4182,7 +4182,8 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: stretchSkeleton     : [factor] stretches skeleton of the selected Sim - factor=1.0 indicates no stretch (factor<1.0 makes shorter, factor>1.0 makes taller.",
         "TSCheatSystem: terrainType         : Changes terrain type (Temperate/Desert/Dirt/Concrete)",
         "TSCheatSystem: unlockCareerRewards : Unlocks all career reward objects for the selected sim.",
-        "TSCheatSystem: vignette            : [centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."};
+        "TSCheatSystem: vignette            : [centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first.",
+        "TSCheatSystem: vsync               : [on|off] Enables/disables vertical sync - can improve performance, but will sometimes cause visual artifacts if off"};
     result = runCheat(properties, nullptr, "help");
     CHECK(result.ok && result.output == help);
     const std::vector<std::string> unknown{"Unknown command"};

@@ -7634,6 +7634,7 @@ void buildCheatsAskTheLotsView() {
     CHECK(run("roofSlopeAngle 15*3").request->number == 45.0f);
     CHECK(!runCheat(properties, nullptr, "stretchSkeleton 2").request);
     CHECK(run("AgeSimsCheat on").ok && properties.ageSims() && run("addNeighborToFamilyCheat on").ok && properties.addNeighborToFamily());
+    CHECK(run("vsync on").ok && properties.get("deviceVsynch") && run("vsync off").ok && !properties.get("deviceVsynch"));
 }
 
 void tripsKeepTheirHousehold() {
