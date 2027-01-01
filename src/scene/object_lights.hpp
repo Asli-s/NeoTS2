@@ -120,6 +120,26 @@ OpeningLights openingLights(std::map<std::int16_t, lotlighting::Room> rooms, Obj
                             const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
                             const std::shared_ptr<const LightBlockers>& blockers = {});
 
+// The light part way along a fade from `from` to `to` (0 .. 1). A light both have fades from one colour and
+// reach to the other, one only one of them has fades out or in. Of more lights than are drawn, the ones
+// strongest at `at` are kept.
+ObjectLighting between(const ObjectLighting& from, const ObjectLighting& to, float t, const std::array<float, 3>& at = {});
+
+// What each instance is lit with, to fade from after everything is lit again. A fade still running has to
+// end (fadeTo with 1) in between, so nothing takes a set that is still changing.
+struct LightsBefore {
+    std::vector<ObjectLighting> sets;
+    std::vector<std::pair<int, std::vector<int>>> instances;  // Instance::lightSet and partLightSets
+};
+LightsBefore lightsNow(const Scene& scene);
+
+// Lets everything lit otherwise than `before` fade into its new light (Scene::lightSetFades), as the
+// original fades the lights of every room together with the daylight. The daylights are for what has no
+// set of its own. At most `mostSets` light sets are made, what is left changes at once.
+void startFades(Scene& scene, const LightsBefore& before, const ObjectLighting& daylightBefore, const ObjectLighting& daylight, std::size_t mostSets);
+// Brings the fading sets to `t` (0 .. 1). At 1 the fades end.
+void fadeTo(Scene& scene, float t);
+
 // Drops the light sets no instance uses and renumbers the instances' sets. A number past the sets
 // becomes -1, which draws the same daylight. Sets are only added as things are lit again, so without
 // this they fill up. False when every set is in use.

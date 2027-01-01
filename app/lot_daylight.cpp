@@ -12,36 +12,16 @@
 #include <exception>
 #include <format>
 #include <map>
-#include <tuple>
 
 namespace app {
 
 namespace {
 
+constexpr std::size_t kMostLightSets = 4096;
+
 // A lamp's fade as it is switched, in seconds, 0.5 when the light files don't set it. Kept within 0 .. 10 against a broken file.
 double lampFadeSeconds(const ts2::content::Lighting& lighting) {
     return std::clamp(static_cast<double>(lighting.number("objectLightTransitionTime", 0.5f)), 0.0, 10.0);
-}
-
-// Both states' lights at once, each scaled by its share: the same light on things as fading every
-// light's colour when they point the same way.
-ts2::scene::ObjectLighting between(const ts2::scene::ObjectLighting& from, const ts2::scene::ObjectLighting& to, float t) {
-    ts2::scene::ObjectLighting out;
-    out.moonlitWater = std::lerp(from.moonlitWater, to.moonlitWater, t);
-    for (std::size_t i = 0; i < 3; ++i) {
-        out.ambient[i] = from.ambient[i] + (to.ambient[i] - from.ambient[i]) * t;
-        out.textureLight[i] = from.textureLight[i] + (to.textureLight[i] - from.textureLight[i]) * t;
-    }
-    for (const auto& [lights, share, into] : {std::tuple{&from.lights, 1 - t, &out.lights}, std::tuple{&to.lights, t, &out.lights},
-                                              std::tuple{&from.simLights, 1 - t, &out.simLights}, std::tuple{&to.simLights, t, &out.simLights}}) {
-        for (auto light : *lights) {
-            for (auto& c : light.color) {
-                c *= share;
-            }
-            into->push_back(light);
-        }
-    }
-    return out;
 }
 
 // A light map part way along a fade from `from` to `to` (0 .. 1), as drawn, to the nearest step.
@@ -115,21 +95,25 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         return;
     }
     takeObjectBounce(scene);
-    if (objectBounceAgain_) {
+    if (objectBounceAgain_ && fade_ >= 1) {
         startObjectBounce(scene);
     }
     if (fade_ < 1) {
         fade_ = fadeSeconds_ > 0 ? std::min(1.0, fade_ + seconds / fadeSeconds_) : 1.0;
-        scene.objectLighting = fade_ < 1 ? between(from_, to_, static_cast<float>(fade_)) : to_;
+        scene.objectLighting = fade_ < 1 ? ts2::scene::objectlights::between(from_, to_, static_cast<float>(fade_)) : to_;
         renderer.setObjectLighting(scene.objectLighting);
         renderer.setLightMapFade(static_cast<float>(fade_));
-        std::array<float, 3> light;
-        for (std::size_t i = 0; i < 3; ++i) {
-            light[i] = environmentFrom_[i] + (environment_[i] - environmentFrom_[i]) * static_cast<float>(fade_);
-        }
-        renderer.setImposterLight(light);
+        renderer.setImposterLight(environmentNow());
         if (fade_ >= 1) {
             fadeFrom_.clear();
+            endThingFade(scene, renderer, life);
+        } else {
+            thingFade_->t = static_cast<float>(fade_);
+            fadeWhatMoved(scene);
+            if (!scene.lightSetFades.empty()) {
+                ts2::scene::objectlights::fadeTo(scene, thingFade_->t);
+                renderer.replaceLightSets(scene);
+            }
         }
     }
     if (working_.valid()) {
@@ -267,6 +251,7 @@ void LotDaylight::settle(ts2::scene::Scene& scene, ts2::render::IRenderer& rende
         renderer.setObjectLighting(scene.objectLighting);
         renderer.setLightMapFade(1);
         renderer.setImposterLight(environment_);
+        endThingFade(scene, renderer, life);
     }
 }
 
@@ -326,7 +311,136 @@ void LotDaylight::takeObjectBounce(ts2::scene::Scene& scene) {
     }
 }
 
+ts2::scene::ObjectLighting LotDaylight::ThingFade::light(const ts2::scene::ObjectLighting* before, const ts2::scene::ObjectLighting* now, bool sim,
+                                                         const std::array<float, 3>& at) {
+    const auto lightOr = [sim](const ts2::scene::ObjectLighting* own, const ts2::scene::ObjectLighting& daylight) {
+        return own != nullptr ? *own : sim ? ts2::scene::withSimLights(daylight) : daylight;
+    };
+    Lit one{{}, {-1, lightOr(before, from), lightOr(now, to), now == nullptr, at}};
+    if (now != nullptr && one.fade.from == one.fade.to) {
+        return *now;
+    }
+    one.shown = ts2::scene::objectlights::between(one.fade.from, one.fade.to, t, at);
+    if (!newest) {
+        return std::move(one.shown);
+    }
+    return lit.emplace_back(std::move(one)).shown;
+}
+
+void LotDaylight::fadeThingLights(ts2::scene::Scene& scene, const ts2::scene::ThingLights& before, const ts2::scene::OpeningLights& openingsBefore) {
+    using namespace ts2::scene;
+    thingFade_ = std::make_shared<ThingFade>();
+    thingFade_->from = from_;
+    thingFade_->to = to_;
+    thingFade_->known = scene.lightSets.size();
+    const auto standsAt = [place = place_](const Transform& inLot) {
+        const auto m = (place * inLot).m;
+        return std::array<float, 3>{m[3], m[7], m[11]};
+    };
+    if (before && scene.thingLights) {
+        thingLights_ = scene.thingLights;
+        scene.thingLights = [fade = thingFade_, before, now = thingLights_, standsAt](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group,
+                                                                                     const objectlights::SceneLamps* more) {
+            auto sets = now(mesh, inLot, storey, group, more);
+            if (more != nullptr) {
+                return sets;
+            }
+            const auto old = before(mesh, inLot, storey, group, nullptr);
+            std::vector<ObjectLighting> out;
+            for (std::size_t i = 0; i < std::max(sets.size(), old.size()); ++i) {
+                out.push_back(fade->light(i < old.size() ? &old[i] : nullptr, i < sets.size() ? &sets[i] : nullptr, group == LightGroup::Sims, standsAt(inLot)));
+            }
+            return out;
+        };
+    }
+    if (openingsBefore && scene.openingLights) {
+        openingLights_ = scene.openingLights;
+        scene.openingLights = [fade = thingFade_, before = openingsBefore, now = openingLights_, standsAt](const Scene& in, const Instance& inLot, int storey) {
+            const auto sets = now(in, inLot, storey), old = before(in, inLot, storey);
+            std::vector<std::optional<ObjectLighting>> out(std::max(sets.size(), old.size()));
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                const auto* was = i < old.size() && old[i] ? &*old[i] : nullptr;
+                const auto* is = i < sets.size() && sets[i] ? &*sets[i] : nullptr;
+                if (was != nullptr || is != nullptr) {
+                    out[i] = fade->light(was, is, false, standsAt(inLot.transform));
+                }
+            }
+            return out;
+        };
+    }
+}
+
+void LotDaylight::fadeWhatMoved(ts2::scene::Scene& scene) {
+    for (auto& [shown, fade] : std::exchange(thingFade_->lit, {})) {
+        const auto found = std::find(scene.lightSets.begin(), scene.lightSets.end(), shown);
+        fade.set = static_cast<int>(found - scene.lightSets.begin());
+        const auto running = std::ranges::find(scene.lightSetFades, fade.set, &ts2::scene::LightSetFade::set);
+        if (running != scene.lightSetFades.end()) {
+            thingFade_->missed = thingFade_->missed || running->from != fade.from || running->to != fade.to || running->toDaylight != fade.toDaylight;
+        } else if (found == scene.lightSets.end() || static_cast<std::size_t>(fade.set) < thingFade_->known) {
+            thingFade_->missed = true;
+        } else {
+            scene.lightSetFades.push_back(std::move(fade));
+        }
+    }
+    // A walking Sim adds sets each frame.
+    constexpr std::size_t kManyLightSets = 1024;
+    if (scene.lightSets.size() > kManyLightSets) {
+        ts2::scene::objectlights::dropUnusedLightSets(scene);
+    }
+    thingFade_->known = scene.lightSets.size();
+}
+
+void LotDaylight::endThingFade(ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life) {
+    fadeWhatMoved(scene);
+    ts2::scene::objectlights::fadeTo(scene, 1);
+    if (thingLights_) {
+        scene.thingLights = std::exchange(thingLights_, nullptr);
+    }
+    if (openingLights_) {
+        scene.openingLights = std::exchange(openingLights_, nullptr);
+    }
+    scene.thingSunBefore = nullptr;
+    if (std::exchange(thingFade_, nullptr)->missed) {
+        life.relightAll(scene);
+        for (const std::size_t instance : life.relitInstances()) {
+            renderer.setLights(scene, instance);
+        }
+    }
+    ts2::scene::objectlights::dropUnusedLightSets(scene);
+    renderer.replaceLightSets(scene);
+}
+
+std::array<float, 3> LotDaylight::environmentNow() const {
+    std::array<float, 3> now;
+    for (std::size_t i = 0; i < 3; ++i) {
+        now[i] = std::lerp(environmentFrom_[i], environment_[i], static_cast<float>(fade_));
+    }
+    return now;
+}
+
 void LotDaylight::put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life) {
+    const auto before = ts2::scene::objectlights::lightsNow(scene);
+    ts2::scene::objectlights::fadeTo(scene, 1);
+    const auto daylightBefore = scene.objectLighting.value_or(ts2::scene::ObjectLighting{});
+    // Each fade begun while one runs keeps the one before, so only a few are kept.
+    constexpr int kMostFadesKept = 3;
+    const int kept = thingFade_ && thingFade_->kept < kMostFadesKept ? thingFade_->kept + 1 : 0;
+    const auto thingsBefore = thingLights_ && kept == 0 ? thingLights_ : scene.thingLights;
+    const auto openingsBefore = openingLights_ && kept == 0 ? openingLights_ : scene.openingLights;
+    thingLights_ = nullptr;
+    openingLights_ = nullptr;
+    if (thingFade_) {
+        thingFade_->newest = false;
+        thingFade_->lit.clear();
+    }
+    std::vector<std::vector<float>> sunSeen(scene.instances.size());
+    for (std::size_t i = 0; i < sunSeen.size(); ++i) {
+        for (std::size_t part = 0; part < scene.instances[i].sun.size(); ++part) {
+            sunSeen[i].push_back(scene.instances[i].sunOn(part, static_cast<float>(fade_)));
+        }
+    }
+    auto sunBefore = scene.thingSun;
     // Only light maps whose light changed are put in, each kept as it was.
     std::map<int, ts2::scene::Image> replaced;
     const auto put = putLotLight(scene, light, place_, &replaced);
@@ -361,16 +475,27 @@ void LotDaylight::put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IR
     for (const std::size_t instance : life.relitInstances()) {
         renderer.setLights(scene, instance);
     }
-    // The old light sets are unused once everything is lit again.
-    if (ts2::scene::objectlights::dropUnusedLightSets(scene)) {
-        renderer.replaceLightSets(scene);
+    scene.thingSunBefore = std::move(sunBefore);
+    for (std::size_t i = 0; i < std::min(sunSeen.size(), scene.instances.size()); ++i) {
+        if (auto& instance = scene.instances[i]; !instance.sun.empty()) {
+            if (sunSeen[i].empty()) {
+                sunSeen[i].assign(instance.sun.size(), 1.0f);
+            }
+            instance.sunBefore = std::move(sunSeen[i]);
+            renderer.setLights(scene, i);
+        }
     }
     startObjectBounce(scene);
-    // A fade still running ends where it was going, so the lights don't add up.
-    from_ = fade_ < 1 ? to_ : scene.objectLighting.value_or(ts2::scene::ObjectLighting{});
+    from_ = daylightBefore;
     to_ = outdoorLotLight(light, place_);
+    ts2::scene::objectlights::startFades(scene, before, from_, to_, kMostLightSets);
+    // The old light sets are unused once everything is lit again.
+    ts2::scene::objectlights::dropUnusedLightSets(scene);
+    renderer.replaceLightSets(scene);
+    fadeThingLights(scene, thingsBefore, openingsBefore);
+    thingFade_->kept = kept;
     fadeSeconds_ = workingFade_;
-    environmentFrom_ = environment_;
+    environmentFrom_ = environmentNow();
     environment_ = lotLightEnvironment(light);
     fade_ = 0;
 }

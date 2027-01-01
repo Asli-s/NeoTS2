@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -535,6 +536,170 @@ void light(Scene& scene, const std::map<std::int16_t, lotlighting::Room>& rooms,
     }
 }
 
+namespace {
+
+using Light = ObjectLighting::Light;
+
+bool sameSource(const Light& a, const Light& b) {
+    return a.point == b.point && a.spot == b.spot && a.sun == b.sun && a.highlights == b.highlights && a.softReach == b.softReach &&
+           a.direction == b.direction && (!a.point || a.position == b.position);
+}
+
+Light faded(Light light, float share) {
+    for (float& c : light.color) {
+        c *= share;
+    }
+    return light;
+}
+
+Light mixed(const Light& from, const Light& to, float t) {
+    Light out = to;
+    for (std::size_t i = 0; i < 3; ++i) {
+        out.color[i] = std::lerp(from.color[i], to.color[i], t);
+    }
+    out.falloff = std::lerp(from.falloff, to.falloff, t);
+    out.range = std::lerp(from.range, to.range, t);
+    out.coneInner = std::lerp(from.coneInner, to.coneInner, t);
+    out.coneOuter = std::lerp(from.coneOuter, to.coneOuter, t);
+    return out;
+}
+
+std::vector<Light> mixed(const std::vector<Light>& before, const std::vector<Light>& after, float t) {
+    std::vector<Light> out;
+    out.reserve(before.size() + after.size());
+    std::vector<bool> paired(after.size());
+    for (const Light& light : before) {
+        std::size_t k = 0;
+        while (k < after.size() && (paired[k] || !sameSource(light, after[k]))) {
+            ++k;
+        }
+        if (k < after.size()) {
+            paired[k] = true;
+        }
+        out.push_back(k < after.size() ? mixed(light, after[k], t) : faded(light, 1 - t));
+    }
+    for (std::size_t k = 0; k < after.size(); ++k) {
+        if (!paired[k]) {
+            out.push_back(faded(after[k], t));
+        }
+    }
+    return out;
+}
+
+std::size_t pixelDirectionals(const ObjectLighting& lighting) {
+    const auto directional = std::ranges::count_if(lighting.lights, [](const Light& light) { return !light.point; });
+    return std::min(static_cast<std::size_t>(directional), lighting.pixelDirectionals);
+}
+
+// The eight strongest at a point, directional lights first by strength, as in a set that isn't fading.
+void keepDrawn(std::vector<Light>& lights, const std::array<float, 3>& at) {
+    constexpr std::size_t kDrawn = 8;
+    const auto strength = [&](const Light& light) {
+        float away = 0;
+        for (std::size_t i = 0; i < 3 && light.point; ++i) {
+            away += (light.position[i] - at[i]) * (light.position[i] - at[i]);
+        }
+        return length(light.color) / (1 + std::max(light.falloff, 0.0f) * away);
+    };
+    if (lights.size() > kDrawn) {
+        std::ranges::stable_sort(lights, std::greater{}, strength);
+        lights.resize(kDrawn);
+    }
+    const auto points = std::ranges::stable_partition(lights, [](const Light& light) { return !light.point; });
+    std::ranges::stable_sort(lights.begin(), points.begin(), std::greater{}, strength);
+}
+
+} // namespace
+
+ObjectLighting between(const ObjectLighting& from, const ObjectLighting& to, float t, const std::array<float, 3>& at) {
+    ObjectLighting out = to;
+    out.moonlitWater = std::lerp(from.moonlitWater, to.moonlitWater, t);
+    for (std::size_t i = 0; i < 3; ++i) {
+        out.ambient[i] = std::lerp(from.ambient[i], to.ambient[i], t);
+        out.textureLight[i] = std::lerp(from.textureLight[i], to.textureLight[i], t);
+    }
+    out.lights = mixed(from.lights, to.lights, t);
+    out.simLights = mixed(from.simLights, to.simLights, t);
+    keepDrawn(out.lights, at);
+    out.pixelDirectionals = std::max(pixelDirectionals(from), pixelDirectionals(to));
+    return out;
+}
+
+LightsBefore lightsNow(const Scene& scene) {
+    LightsBefore before;
+    before.sets = scene.lightSets;
+    before.instances.reserve(scene.instances.size());
+    for (const Instance& instance : scene.instances) {
+        before.instances.emplace_back(instance.lightSet, instance.partLightSets);
+    }
+    return before;
+}
+
+void startFades(Scene& scene, const LightsBefore& before, const ObjectLighting& daylightBefore, const ObjectLighting& daylight, std::size_t mostSets) {
+    std::map<std::pair<int, int>, int> made;
+    const auto lightOf = [](const std::vector<ObjectLighting>& sets, int set, const ObjectLighting& plain) -> const ObjectLighting& {
+        return set >= 0 && static_cast<std::size_t>(set) < sets.size() ? sets[static_cast<std::size_t>(set)] : plain;
+    };
+    const auto fading = [&](int old, int now, const Transform& place) {
+        const auto [known, fresh] = made.try_emplace({old, now}, now);
+        if (!fresh) {
+            return known->second;
+        }
+        const ObjectLighting from = lightOf(before.sets, old, daylightBefore), to = lightOf(scene.lightSets, now, daylight);
+        if ((old < 0 && now < 0) || from == to || scene.lightSets.size() >= mostSets) {
+            return now;
+        }
+        known->second = static_cast<int>(scene.lightSets.size());
+        scene.lightSets.push_back(from);
+        scene.lightSetFades.push_back({known->second, from, to, now < 0, {place.m[3], place.m[7], place.m[11]}});
+        return known->second;
+    };
+    for (std::size_t i = 0; i < scene.instances.size() && i < before.instances.size(); ++i) {
+        Instance& instance = scene.instances[i];
+        const auto& [oldWhole, oldParts] = before.instances[i];
+        const auto oldOf = [&](std::size_t part) { return part < oldParts.size() ? oldParts[part] : oldWhole; };
+        const std::size_t parts = std::max(oldParts.size(), instance.partLightSets.size());
+        if (parts == 0) {
+            instance.lightSet = fading(oldWhole, instance.lightSet, instance.transform);
+            continue;
+        }
+        std::vector<int> sets(parts);
+        for (std::size_t part = 0; part < parts; ++part) {
+            sets[part] = fading(oldOf(part), part < instance.partLightSets.size() ? instance.partLightSets[part] : instance.lightSet, instance.transform);
+        }
+        instance.lightSet = fading(oldWhole, instance.lightSet, instance.transform);
+        instance.partLightSets = std::move(sets);
+    }
+}
+
+void fadeTo(Scene& scene, float t) {
+    std::vector<bool> daylight;
+    for (const LightSetFade& fade : scene.lightSetFades) {
+        if (const auto at = static_cast<std::size_t>(fade.set); fade.set >= 0 && at < scene.lightSets.size()) {
+            scene.lightSets[at] = t < 1 ? between(fade.from, fade.to, t, fade.at) : fade.to;
+            if (fade.toDaylight) {
+                daylight.resize(scene.lightSets.size());
+                daylight[at] = true;
+            }
+        }
+    }
+    if (t < 1) {
+        return;
+    }
+    if (!daylight.empty()) {
+        const auto plain = [&](int& set) {
+            if (set >= 0 && static_cast<std::size_t>(set) < daylight.size() && daylight[static_cast<std::size_t>(set)]) {
+                set = -1;
+            }
+        };
+        for (Instance& instance : scene.instances) {
+            plain(instance.lightSet);
+            std::ranges::for_each(instance.partLightSets, plain);
+        }
+    }
+    scene.lightSetFades.clear();
+}
+
 bool dropUnusedLightSets(Scene& scene) {
     const std::size_t count = scene.lightSets.size();
     std::vector<int> renumbered(count, -1);
@@ -565,6 +730,10 @@ bool dropUnusedLightSets(Scene& scene) {
     auto renumber = [&](int& set) {
         set = set >= 0 && static_cast<std::size_t>(set) < count ? renumbered[static_cast<std::size_t>(set)] : -1;
     };
+    for (LightSetFade& fade : scene.lightSetFades) {
+        renumber(fade.set);
+    }
+    std::erase_if(scene.lightSetFades, [](const LightSetFade& fade) { return fade.set < 0; });
     for (auto& instance : scene.instances) {
         renumber(instance.lightSet);
         for (int& set : instance.partLightSets) {

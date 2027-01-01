@@ -337,6 +337,7 @@ ObjectLighting withSimLights(const ObjectLighting& lighting) {
     ObjectLighting out = lighting;
     out.lights.insert(out.lights.end(), lighting.simLights.begin(), lighting.simLights.end());
     out.simLights.clear();
+    out.pixelDirectionals = ObjectLighting{}.pixelDirectionals;
     auto score = [](const ObjectLighting::Light& l) { return l.color[0] * l.color[0] + l.color[1] * l.color[1] + l.color[2] * l.color[2]; };
     std::stable_sort(out.lights.begin(), out.lights.end(), [&](const auto& a, const auto& b) { return score(a) > score(b); });
     constexpr std::size_t kMaxLights = 8;
@@ -349,7 +350,7 @@ ObjectLighting withSimLights(const ObjectLighting& lighting) {
 PixelLights perPixelLights(const ObjectLighting& lighting, std::size_t usable) {
     const std::size_t n = std::min(usable, lighting.lights.size());
     PixelLights out;
-    for (std::size_t i = 0; i < n && out.count < 3; ++i) {
+    for (std::size_t i = 0; i < n && out.count < std::min<std::size_t>(3, lighting.pixelDirectionals); ++i) {
         if (!lighting.lights[i].point) {
             out.index[out.count++] = i;
         }

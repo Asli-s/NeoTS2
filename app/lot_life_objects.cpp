@@ -1355,6 +1355,12 @@ void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::sc
             instance.sun = std::move(sun);
             relit_.push_back(index);
         }
+        if (scene.thingSunBefore) {
+            if (auto sun = scene.thingSunBefore(scene, placed); sun != instance.sunBefore) {
+                instance.sunBefore = std::move(sun);
+                relit_.push_back(index);
+            }
+        }
     }
     if (!cutsceneLit_.contains(index)) {
         giveLights(scene, index, inLot, storey, nullptr);
@@ -1931,7 +1937,7 @@ std::optional<LotLife::ObjectPicture> LotLife::addStoredPicture(ts2::scene::Scen
         const bool posed = rig && !rig->nodes.empty();
         picture.instances.push_back(addPictureInstance(scene, posed ? skinned : plain, object.model, *places[i]));
         if (posed) {
-            const auto clip = object.animation ? animations_.bound(rig, object.animation->name) : nullptr;
+            const auto clip = object.animation ? animations_.bound(rig, object.animation->name, object.animation->flipped) : nullptr;
             const float atMs = clip ? clipMs(*object.animation, clip->animation->duration, drawnMs()) : 0.0f;
             ts2::scene::poseObjectForPicture(scene, picture.instances.back(), *rig, clip.get(), atMs, shapes, picture.posed);
         }

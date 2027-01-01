@@ -23,10 +23,10 @@ class LotLife;
 
 // Keeps a played lot lit for its time of day. When the clock's lighting state changes (7 am and 7 pm as
 // shipped), the light is worked out again in the background with the new sky and skirt colours, and
-// outdoor object lights and light maps fade to it over a few real seconds, as the game's do. Lights in
-// rooms change at once (whether the game fades them is not known yet). The lot is relit when a script
-// changes a lamp (Change Light) or a lamp is bought, moved or sold, over the light files' lamp fade
-// time, and on its first play, as lamps are off until scripts run.
+// the lights of things outdoors and in rooms and the light maps fade to it over a few real seconds,
+// as the game's do. The lot is relit when a script changes a lamp (Change Light) or a lamp is bought,
+// moved or sold, over the light files' lamp fade time, and on its first play, as lamps are off until
+// scripts run.
 class LotDaylight {
 public:
     // `state` is what the lot was lit with (with `environment`, its environment colour), `place`
@@ -92,6 +92,32 @@ private:
     // The outdoor lights fading from one state's to the next's.
     ts2::scene::ObjectLighting from_, to_;
     std::array<float, 3> environmentFrom_{1, 1, 1}, environment_{1, 1, 1};  // lot imposters' light
+    std::array<float, 3> environmentNow() const;
+    // While a fade runs, what moves or is made is lit part way between the lights before and the new ones.
+    void fadeThingLights(ts2::scene::Scene& scene, const ts2::scene::ThingLights& before, const ts2::scene::OpeningLights& openingsBefore);
+    // Lets what was lit part way go on fading where it stands.
+    void fadeWhatMoved(ts2::scene::Scene& scene);
+    void endThingFade(ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life);
+    ts2::scene::ThingLights thingLights_;  // the new light's own, while a fade runs
+    ts2::scene::OpeningLights openingLights_;
+    struct ThingFade {
+        struct Lit {
+            ts2::scene::ObjectLighting shown;
+            ts2::scene::LightSetFade fade;
+        };
+        // A light of none is the daylight, `from` and `to`.
+        ts2::scene::ObjectLighting light(const ts2::scene::ObjectLighting* before, const ts2::scene::ObjectLighting* now, bool sim,
+                                         const std::array<float, 3>& at);
+
+        ts2::scene::ObjectLighting from, to;
+        float t = 0;
+        int kept = 0;  // the fades before this one it goes on from
+        bool newest = true;
+        std::vector<Lit> lit;  // since the last frame
+        std::size_t known = 0;  // the scene's light sets then, each fading or done
+        bool missed = false;  // something lit part way couldn't fade on, so it is lit again at the end
+    };
+    std::shared_ptr<ThingFade> thingFade_;  // while a fade runs
     double fade_ = 1;  // 0 .. 1, 1 when done
     double fadeSeconds_ = 0;  // the fade running
     double workingFade_ = 0;  // the fade the light being worked out gets

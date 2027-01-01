@@ -7,6 +7,7 @@
 #include "scene/lit_ground.hpp"
 
 #include <array>
+#include <cmath>
 #include <map>
 #include <cstddef>
 #include <cstdint>
@@ -549,6 +550,12 @@ struct Instance {
     // Lot objects: where the buildings' shadow is tested for them, and how much of the sun's light
     // reaches each of their mesh's primitives (0..1, all of it when empty).
     SunTest sunTest = SunTest::BoxCentre;
+    std::vector<float> sun;
+    std::vector<float> sunBefore;  // the same before the running light fade, unused when the lengths differ
+    float sunOn(std::size_t primitive, float fade) const {
+        const float now = primitive < sun.size() ? sun[primitive] : 1.0f;
+        return fade < 1 && primitive < sun.size() && sunBefore.size() == sun.size() ? std::lerp(sunBefore[primitive], now, fade) : now;
+    }
     // Not in the original game: a Sim with the alien skin tone, whose soft skin light is blue.
     bool alienSkin = false;
     // Walls that let light through (deck skirts) and floors' edges: lit by the outdoor lights and the sun the
@@ -1039,6 +1046,12 @@ using ThingLights = std::function<std::vector<ObjectLighting>(const Mesh& mesh, 
                                                               const objectlights::SceneLamps* more)>;
 struct Scene;
 using OpeningLights = std::function<std::vector<std::optional<ObjectLighting>>(const Scene& scene, const Instance& inLot, int storey)>;
+struct LightSetFade {
+    int set = -1;  // into Scene::lightSets
+    ObjectLighting from, to;
+    bool toDaylight = false;  // what it lights keeps the plain daylight (-1) afterwards
+    std::array<float, 3> at{0, 0, 0};  // where a thing it lights stands
+};
 struct LotWalls;
 struct LotGround;
 using ThingSun = std::function<std::vector<float>(const Scene& scene, const Instance& inLot)>;
@@ -1050,6 +1063,7 @@ struct Scene {
     // The lights of objects lit by the room they stand in or the lamps and windows outdoors
     // (Instance::lightSet).
     std::vector<ObjectLighting> lightSets;
+    std::vector<LightSetFade> lightSetFades;
     std::optional<LightMaps> lightMaps;
     std::vector<Image> images;
     std::vector<Material> materials;
@@ -1114,6 +1128,7 @@ struct Scene {
     // A lot's: how much sun reaches an object (its Instance::sun) placed as `inLot` is, in the lot's
     // own coordinates, under the buildings' shadow (see objectsun::thingSun).
     ThingSun thingSun;
+    ThingSun thingSunBefore;  // the same before the running light fade, for things that move in it
     // A lot's: the room at a position in the lot's own coordinates on a storey (0 = ground), 0
     // outdoors.
     std::function<std::int16_t(int storey, float x, float y)> roomAt;

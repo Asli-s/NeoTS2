@@ -758,7 +758,7 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             constexpr int kBlendedLayerStep = 17;
             const int layer = (m ? m->layer : 0) + (blends && !ownBlend ? kBlendedLayerStep : 0);
             (blends ? blended : alpha == scene::AlphaMode::Layer ? layers : opaque)
-                .push_back({&p, &instance, m, layer, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f, lighter});
+                .push_back({&p, &instance, m, layer, sortDepth, instance.sunOn(p.source, q.lightMapFade()), lighter});
         }
         // The game draws an object's blended surfaces of one layer by their groups' sort numbers, the
         // lowest first, and those with the same number from the farthest, and those as far by their

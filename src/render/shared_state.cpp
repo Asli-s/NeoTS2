@@ -144,6 +144,7 @@ void RendererState::setLights(const scene::Scene& scene, std::size_t index) {
     instances_[index].lightSet = scene.instances[index].lightSet;
     instances_[index].partLightSets = scene.instances[index].partLightSets;
     instances_[index].sun = scene.instances[index].sun;
+    instances_[index].sunBefore = scene.instances[index].sunBefore;
     instances_[index].skirtScale = scene.instances[index].skirtScale;
     instances_[index].seaNight = scene.instances[index].seaNight;
     if (scene.instances[index].skirtSand != 0) {

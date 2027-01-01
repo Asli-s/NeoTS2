@@ -145,6 +145,98 @@ void unusedLightSetsAreDropped() {
     CHECK(!objectlights::dropUnusedLightSets(scene));
 }
 
+void aFadeGoesOnFromTheLightSeen() {
+    using namespace ts2::scene;
+    const auto light = [](std::array<float, 3> direction, float color) {
+        ObjectLighting::Light l;
+        l.direction = direction;
+        l.color = {color, color, color};
+        return l;
+    };
+    ObjectLighting day, night, lamps;
+    day.ambient = {1, 1, 1};
+    day.lights = {light({0, 0, 1}, 1), light({1, 0, 0}, 0.5f)};
+    night.lights = {light({0, 0, 1}, 0.2f), light({0, 1, 0}, 0.4f)};
+    lamps = night;
+    lamps.lights.push_back(light({0, -1, 0}, 0.8f));
+    const auto half = objectlights::between(day, night, 0.5f);
+    CHECK(half.ambient[0] == 0.5f && half.lights.size() == 3);
+    CHECK(std::abs(half.lights[0].color[0] - 0.6f) < 1e-5f && std::abs(half.lights[1].color[0] - 0.25f) < 1e-5f &&
+          std::abs(half.lights[2].color[0] - 0.2f) < 1e-5f);
+    const auto start = objectlights::between(half, lamps, 0);
+    CHECK(start.lights.size() == 4 && start.ambient == half.ambient && start.lights[3].color[0] == 0);
+    for (std::size_t i = 0; i < half.lights.size(); ++i) {
+        CHECK(start.lights[i] == half.lights[i]);
+    }
+    const auto end = objectlights::between(half, lamps, 1);
+    CHECK(end.lights[0].color == lamps.lights[2].color && end.lights[1].color == lamps.lights[1].color && end.lights[2].color == lamps.lights[0].color &&
+          end.lights[3].color[0] == 0);
+    CHECK(half.pixelDirectionals == 2 && perPixelLights(half, 8).count == 2 && end.pixelDirectionals == 3);
+    Instance shaded;
+    shaded.sun = {1, 0.5f};
+    CHECK(shaded.sunOn(1, 0) == 0.5f);
+    shaded.sunBefore = {0, 1};
+    CHECK(shaded.sunOn(0, 0.25f) == 0.25f && shaded.sunOn(0, 1) == 1 && shaded.sunOn(2, 0) == 1);
+
+    const auto lamp = [&](float x, float color, float falloff) {
+        auto l = light({0, 0, 1}, color);
+        l.point = true;
+        l.position = {x, 0, 0};
+        l.falloff = falloff;
+        return l;
+    };
+    day.lights = {lamp(1, 1, 2)};
+    night.lights = {lamp(1, 0, 4), light({1, 0, 0}, 1)};
+    const auto dimming = objectlights::between(day, night, 0.5f);
+    CHECK(dimming.lights.size() == 2 && !dimming.lights[0].point && dimming.lights[1].falloff == 3 && dimming.lights[1].color[0] == 0.5f);
+    day.lights.clear();
+    for (int i = 0; i < 8; ++i) {
+        day.lights.push_back(lamp(static_cast<float>(i) / 10, 0.5f, 1));
+    }
+    day.lights.push_back(lamp(100, 1, 1));
+    const auto drawn = objectlights::between(day, day, 0.5f);
+    CHECK(drawn.lights.size() == 8 && std::ranges::none_of(drawn.lights, [](const auto& l) { return l.position[0] == 100; }));
+}
+
+void thingsFadeIntoTheirNewLights() {
+    using namespace ts2::scene;
+    const auto ambient = [](float a) {
+        ObjectLighting l;
+        l.ambient = {a, a, a};
+        return l;
+    };
+    Scene scene;
+    scene.lightSets = {ambient(1), ambient(0.5f)};
+    scene.instances.resize(5);
+    scene.instances[0].lightSet = 0;
+    scene.instances[1].lightSet = 0;
+    scene.instances[2].lightSet = 1;
+    scene.instances[3].partLightSets = {0, -1};
+    const auto before = objectlights::lightsNow(scene);
+    scene.lightSets.push_back(ambient(0));
+    scene.instances[0].lightSet = 2;
+    scene.instances[1].lightSet = 2;
+    scene.instances[3].partLightSets = {-1, 2};
+    objectlights::startFades(scene, before, ambient(0.8f), ambient(0.2f), 100);
+    CHECK(scene.lightSetFades.size() == 3 && scene.instances[0].lightSet == scene.instances[1].lightSet);
+    CHECK(scene.instances[2].lightSet == 1 && scene.instances[4].lightSet == -1);
+    objectlights::dropUnusedLightSets(scene);
+    const auto lit = [&](int set) { return scene.lightSets.at(static_cast<std::size_t>(set)).ambient[0]; };
+    CHECK(lit(scene.instances[0].lightSet) == 1 && lit(scene.instances[3].partLightSets[0]) == 1 && lit(scene.instances[3].partLightSets[1]) == 0.8f);
+    objectlights::fadeTo(scene, 0.5f);
+    CHECK(lit(scene.instances[0].lightSet) == 0.5f && lit(scene.instances[2].lightSet) == 0.5f);
+    CHECK(std::abs(lit(scene.instances[3].partLightSets[0]) - 0.6f) < 1e-5f && std::abs(lit(scene.instances[3].partLightSets[1]) - 0.4f) < 1e-5f);
+
+    const auto halfway = objectlights::lightsNow(scene);
+    objectlights::fadeTo(scene, 1);
+    scene.lightSets.push_back(ambient(0.9f));
+    scene.instances[0].lightSet = static_cast<int>(scene.lightSets.size()) - 1;
+    objectlights::startFades(scene, halfway, ambient(0.5f), ambient(0.2f), 100);
+    CHECK(lit(scene.instances[0].lightSet) == 0.5f && lit(scene.instances[1].lightSet) == 0.5f);
+    objectlights::fadeTo(scene, 1);
+    CHECK(lit(scene.instances[0].lightSet) == 0.9f && lit(scene.instances[1].lightSet) == 0 && scene.lightSetFades.empty() && scene.instances[3].partLightSets[0] == -1);
+}
+
 void positionBoxesMatchOneVertexAtATime() {
     // Every length from none to past a few blocks, with stray floats past the last whole vertex,
     // and a not-a-number in some, first or later.
@@ -2612,6 +2704,8 @@ std::vector<Test> lightingTests() {
         {"wall shadows show against walls", wallShadowsShowAgainstWalls},
         {"position boxes match one vertex at a time", positionBoxesMatchOneVertexAtATime},
         {"unused light sets are dropped", unusedLightSetsAreDropped},
+        {"a fade goes on from the light seen", aFadeGoesOnFromTheLightSeen},
+        {"things fade into their new lights", thingsFadeIntoTheirNewLights},
         {"blends in bands match whole blends", blendsInBandsMatchWholeBlends},
         {"objects get the sun the buildings leave them", objectsGetTheSunTheBuildingsLeaveThem},
         {"objects in rooms get their room's lights", objectsInRoomsGetTheirRoomsLights},
