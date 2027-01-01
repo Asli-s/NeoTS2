@@ -818,6 +818,14 @@ void aFadingObjectSortsAndWritesDepthAsTheGames() {
         CHECK(d.layer == (m.alpha == scene::AlphaMode::Add ? 17 : m.layer + 17));
         CHECK(FramePlan::writesDepthFirst(d) == (m.alpha == scene::AlphaMode::Opaque && m.name.empty()));
     }
+    scene::Material swirl;
+    swirl.alpha = scene::AlphaMode::Blend;
+    swirl.takesParticleColour = true;
+    Draw particle = blended[0];
+    particle.material = &swirl;
+    CHECK(FramePlan::writesDepthFirst(particle));
+    swirl.blendWritesDepth = true;
+    CHECK(!FramePlan::writesDepthFirst(particle));
 }
 
 void aSolidShapeColourKeepsTheMaterialsBlending() {

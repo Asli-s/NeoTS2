@@ -49,7 +49,7 @@ cbuffer Material : register(b0, space3) {
     float hasTexture;
     float alphaCutoff;    // discard below this (0 for none)
     float unlit;          // 1: color and texture as they are, without light
-    float alphaReplicate; // 1: the texture's alpha stands in for its colour
+    float alphaReplicate; // above 0: the texture's alpha times this stands in for its colour
     float4 lightMap;      // x: the gain on the light map (0: none), y: 1 to leave the color out, z: 1 for terrain, w: 1 with a normal map
     float4 pixelLightColors[3];  // the colours of the lights lit per pixel through the normal map
     float pixelLightCount;       // how many there are (0: none)
@@ -1144,7 +1144,7 @@ float4 shade(Input input) {
         texel.a = 1;
     }
     if (alphaReplicate > 0.5) {
-        texel.rgb = texel.aaa;
+        texel.rgb = saturate(texel.aaa * alphaReplicate);
     }
     if (sunDirection.w > 2.5) {
         texel.rgb *= saturate(1 - input.uv.x);

@@ -706,6 +706,8 @@ void readFacingFade(const sg::Material& m, Material& out) {
     }
 }
 
+constexpr std::string_view kParticleModel = "StandardParticleModelMaterial";
+
 std::optional<sg::Material> fromScript(const content::ScriptMaterial* script) {
     if (script == nullptr) {
         return std::nullopt;
@@ -717,7 +719,7 @@ std::optional<sg::Material> fromScript(const content::ScriptMaterial* script) {
         m.type = "StandardMaterial";
     }
     static constexpr std::string_view kDrawn[] = {"StandardMaterial", "NeighborhoodBuildingMaterial", "NeighborhoodTreeGUOBMaterial", "TextureAlpha",
-                                                  "CubeAlphaFalloff", "CubeAlphaFalloffTexture"};
+                                                  "CubeAlphaFalloff", "CubeAlphaFalloffTexture", kParticleModel};
     if (std::find(std::begin(kDrawn), std::end(kDrawn), m.type) == std::end(kDrawn) && !swingOf(m.type)) {
         return std::nullopt;
     }
@@ -883,6 +885,21 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
         out.takesShapeColor = false;
         return addMaterial(key, std::move(out));
     }
+    // A particle model only the scripts define (the swirl of a clothes change): unlit, coloured by twice
+    // its texture's alpha. A material file of this type is a lit model, such as a plumbob.
+    if (scripted && m.type == kParticleModel) {
+        const std::string texture = property(m, "stdMatBaseTextureName");
+        out.image = image(texture);
+        baseTextures_[key] = texture;
+        out.alphaReplicate = out.alphaDoubled = true;
+        out.unlit = true;
+        out.clamp = true;
+        out.alpha = AlphaMode::Blend;
+        out.blendWritesDepth = true;
+        out.takesParticleColour = out.takesParticleScale = true;
+        out.layer = stdLayer * 18 + 17;
+        return addMaterial(key, std::move(out));
+    }
     // A neighborhood building, as the "Shaders for neighborhood" script draws it: shown only by day
     // or only at night by its showOnDay, with the texture its texMaterial names. By day it is lit with
     // an ambient and diffuse of 0.8, at night it is its bare texture. Custom content's
@@ -1009,7 +1026,7 @@ void SceneBuilder::readMaps(const sg::Material& m, bool deprecated, Material& ou
     const bool standard = m.type == "StandardMaterial" || m.type == "PhongTextureBump" || m.type == "PhongTextureMaskBump";
     // A model drawn by an effect (a plumbob): its material script lights it as the standard material
     // does, with its emissive, its specular and a pass adding its environment cube.
-    const bool particleModel = m.type == "StandardParticleModelMaterial";
+    const bool particleModel = m.type == kParticleModel;
     out.takesParticleColour = particleModel;
     out.takesParticleScale = particleModel || (m.type == "CelShadedMaterial" && enabled(m, "csParticleMode"));
     const auto bumpMap = [&] {

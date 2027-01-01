@@ -193,6 +193,7 @@ struct Material {
     std::optional<CelShade> cel;
     bool doubleSided = false;
     bool alphaReplicate = false;  // the texture's alpha stands in for its colour (stdMatBaseTextureAlphaReplicate)
+    bool alphaDoubled = false;    // with alphaReplicate, twice the alpha does
     // `tiles` frames in each of `tileRows` rows, `tileSpeed` a second on the lot's clock
     // (stdMatTextureCoordAnimMode tile). 0: the whole texture.
     int tiles = 0;

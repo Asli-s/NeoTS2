@@ -56,7 +56,7 @@ struct FragmentUniforms {
     float hasTexture;
     float alphaCutoff;
     float unlit;
-    float alphaReplicate;  // 1: the texture's alpha stands in for its colour
+    float alphaReplicate;  // above 0: the texture's alpha times this stands in for its colour
     float lightMap[4];  // x: the gain on the light map (0: none), y: 1 to leave the material's colour out, z: 1 for terrain
     float pixelLightColors[3][4];  // the colours of the lights lit per pixel
     float pixelLightCount;         // how many (0: none)

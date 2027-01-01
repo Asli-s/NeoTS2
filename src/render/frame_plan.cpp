@@ -1101,7 +1101,8 @@ bool FramePlan::writesDepthFirst(const Draw& d) {
     if (d.instance->refusedLook || m == nullptr) {
         return true;
     }
-    if (m->neverWritesDepth) {
+    // A particle model blends and writes depth in one pass.
+    if (m->neverWritesDepth || (m->blendWritesDepth && m->takesParticleColour)) {
         return false;
     }
     const bool blendMode = m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Blend;
@@ -1201,7 +1202,7 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     if (bare) {
         fu.unlit = 1;
     }
-    fu.alphaReplicate = m && m->alphaReplicate && fu.hasTexture > 0 ? 1.0f : 0.0f;
+    fu.alphaReplicate = m && m->alphaReplicate && fu.hasTexture > 0 ? (m->alphaDoubled ? 2.0f : 1.0f) : 0.0f;
     // A lot's floors and walls: lit by their light map alone.
     TextureRef lightMap{TextureRef::Kind::White, 0};
     std::optional<TextureRef> lightMapFrom;
