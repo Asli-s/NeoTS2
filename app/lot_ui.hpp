@@ -312,7 +312,7 @@ public:
         }
     }
     void setMode(Mode mode);
-    // Whether a family lives on the lot. Without one the puck's album is greyed.
+    // Whether a family with anyone in it lives on the lot. Without one the puck's album is greyed.
     void setFamily(bool family);
     // The object Buy or Build mode's hand holds (0 for none). While it holds one, the held object's
     // panel takes the mode panel's place.

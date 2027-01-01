@@ -545,8 +545,7 @@ bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid, bool
 // "Remove from family": the neighbor whose id is my stack object leaves its family (person data
 // "family" 0x3D), which becomes 0 on the neighbor and on its Sim when on the lot. When that Sim was
 // selected (global 3), control passes to the first selectable Sim of the family in the order the
-// Sims came onto the lot, or to none. False when it has no family or isn't among its members. The
-// game also sends message 0x94 with the family's id, whose readers are not known yet.
+// Sims came onto the lot, or to none. False when it has no family or isn't among its members.
 bool Execution::removeFromFamily() {
     constexpr std::size_t kFamilyField = 0x3D, kNeighborIdField = 0x1F;
     const std::int16_t neighborId = stackObject();

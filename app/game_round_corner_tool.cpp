@@ -48,6 +48,8 @@ void Game::aimRoundCorner(const std::array<float, 2>& at, int level) {
     constexpr float kQuarter = std::numbers::pi_v<float> / 2;
     const long quarter = std::lround((std::atan2(dy, dx) - kQuarter) / kQuarter);
     roundCornerTurn_ = static_cast<int>((quarter % 4 + 4) % 4) * 2;
+    roundCornerDragged_ = true;
+    cursors_.show(buyToolCursor());
 }
 
 std::optional<ts2::content::TerrainRefusal> Game::roundCornerRefusal(const ts2::content::CurvedPoolCorner& corner, int level, float& rim) {
@@ -95,6 +97,7 @@ void Game::roundCornerButton(bool down) {
         if (platformCorner_) {
             platformStart_ = platformCorner_;
             roundCornerMouse_ = platformMouse_;
+            roundCornerDragged_ = false;
         }
         return;
     }
@@ -104,6 +107,8 @@ void Game::roundCornerButton(bool down) {
     const PlatformCorner at = *platformStart_;
     platformStart_.reset();
     roundCornerShown_.reset();
+    roundCornerDragged_ = false;
+    cursors_.show(buyToolCursor());
     const auto tell = [&](int code, float gx, float gy, int level) {
         const std::string text = app::placementErrorText(
             [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, code, 0, 0);

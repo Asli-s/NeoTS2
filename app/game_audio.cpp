@@ -364,22 +364,14 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Eyedropper: return app::Cursors::kEyedropper;
     case Tool::Sledgehammer: return app::Cursors::kSledgehammer;
     case Tool::ForSale: return app::Cursors::kForSale;
-    case Tool::Hand:
-    case Tool::Wall: break;  // the wall tool shows its marker at the corner, with the arrow
-    case Tool::Floor: break;  // the game's floor tool cursor is not known yet
-    case Tool::WallPaint: break;  // nor the wall paint tool's
-    case Tool::Stairs: break;     // nor the stairs tool's
-    case Tool::Railing: break;
-    case Tool::Platform: break;   // nor the platform tool's
-    case Tool::GardenPlot: break;  // nor the garden plot tool's
-    case Tool::Awning: break;     // nor the awning tool's
-    case Tool::Roof: break;       // nor the Roof tool's
-    case Tool::RoofPattern: break;  // nor the roof pattern tool's
-    case Tool::AutoRoof: break;     // nor Auto Roof's
+    case Tool::Railing: return app::Cursors::kRailing;
     case Tool::RoofAngle: return app::Cursors::kRoofAngle;
-    case Tool::Level: break;      // nor the level terrain tool's
-    case Tool::Sculpt: break;     // the brushes name terrain_dig_cursor, which is not drawn yet
-    case Tool::GroundPaint: break;  // the terrain paint tool's is not known yet
+    case Tool::Platform:
+        if (roundCornerPicked()) {
+            return platformStart_ && roundCornerDragged_ ? app::Cursors::kSimsRotate : app::Cursors::kHandHolding;
+        }
+        return app::Cursors::kArrow;
+    default: return app::Cursors::kArrow;
     }
 }
 

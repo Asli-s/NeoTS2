@@ -825,6 +825,10 @@ public:
     void handPay(std::int32_t cost) { changeFunds(-std::int64_t{cost}); }
     // Whether a family lives on the lot: a family has it as its home lot.
     bool hasFamily() const { return sim_->world().lotHousehold().has_value(); }
+    bool familyHasMembers() const {
+        const auto family = sim_->world().lotHousehold();
+        return family && !sim_->world().familyMemberGuids(*family).empty();
+    }
     // Free build: on a lot with no family and no selected Sim, Buy and Build mode cost nothing and
     // give nothing back, and the funds never change.
     bool freeBuild() { return !hasFamily() && selected() == 0; }

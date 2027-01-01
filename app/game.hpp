@@ -3049,6 +3049,7 @@ private:
     std::optional<PlatformCorner> platformCorner_, platformStart_;
     int roundCornerTurn_ = 2;  // the direction of the next round corner, see CurvedPoolCorner
     std::optional<std::array<float, 2>> roundCornerMouse_;  // where the mouse last turned it
+    bool roundCornerDragged_ = false;
     struct RoundCornerShown {
         PlatformCorner corner;
         int turn = 0;

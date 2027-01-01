@@ -1089,6 +1089,7 @@ void Game::updateBuildBuyBlock() {
         ts2::diag::step(blocked ? "Build/Buy blocked by the lot's scripts" : "Build/Buy open");
     }
     lotUi_.allowBuildBuy(!blocked);
+    lotUi_.setFamily(lotLife_->familyHasMembers());
     const bool save = world.saveLotEnabled();
     lotUi_.allowSaving(save, save && world.lotType() != kSecretSocietyLot);
     updateBuildShop();
