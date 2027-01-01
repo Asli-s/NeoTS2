@@ -9,8 +9,8 @@
 
 // The lot's world database record (cWorldDB, resource 0x49FF7D76) as the game writes it: 64 zero
 // bytes, the type, the version 7, the class name, six numbers, then a flag and text when it is set.
-// The numbers are the lot's first tile and lowest level, then its last tile and highest level. What
-// the text holds is not known yet.
+// The numbers are the lot's first tile and lowest level, then its last tile and highest level. The text
+// names the lot's own lighting file (setLotLightingFile).
 namespace ts2::worlddb {
 
 constexpr std::uint32_t kType = 0x49FF7D76;

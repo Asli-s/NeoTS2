@@ -282,7 +282,7 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
     if (floors == lot.grids.end()) {
         return out;
     }
-    const auto& lighting = assets.lighting();
+    const auto& lighting = queries.lighting != nullptr ? *queries.lighting : assets.lighting();
     const Heights heights(lot);
     const int width = static_cast<int>(floors->second.width), height = static_cast<int>(floors->second.height);
     const int levels = static_cast<int>(floors->second.levels);

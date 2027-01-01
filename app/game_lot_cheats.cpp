@@ -1,10 +1,13 @@
 #include "game.hpp"
 
+#include "diag/log.hpp"
 #include "scene/roof_plan.hpp"
 #include "sim/cheats.hpp"
 
 #include <algorithm>
+#include <format>
 #include <limits>
+#include <optional>
 
 namespace app {
 
@@ -35,6 +38,17 @@ void Game::runLotCheat(const ts2::sim::LotRequest& request) {
     case What::AllRoofSlopes: slopeAllRoofs(request.number); break;
     case What::PickedRoofSlope: pickedRoofDegrees_ = request.number; break;
     case What::StretchSkeleton: lotLife_->stretchSkeleton(lot_, lotLife_->selected(), request.number); break;
+    case What::LightingFile: changeLotLighting(request.file); break;
+    }
+}
+
+void Game::changeLotLighting(const std::string& file) {
+    lotContent_->lightingFile = file.empty() ? std::nullopt : std::optional(file);
+    if (!file.empty() && assets_.get()->lightingFor(file).get() == &assets_.get()->lighting()) {
+        ts2::diag::info(std::format("setLotLightingFile: {} isn't in the Lights folder", file));
+    }
+    if (lotDaylight_) {
+        lotDaylight_->lotChanged(*assets_.get(), lot_, *lotContent_);
     }
 }
 

@@ -57,6 +57,7 @@ std::vector<int> lightMapImages(const ts2::scene::LightMaps& maps) {
 } // namespace
 
 struct LotLightBase {
+    std::shared_ptr<const ts2::content::Lighting> lighting;
     ts2::content::Lot lot;  // all of it: levels count from the ground storey, a pool's storey is -1
     // From the ground storey up, for the lamps, windows and doors (none stand below it).
     ts2::content::Lot fromGround;
@@ -341,6 +342,7 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
                                        const std::filesystem::path& lotPackage, const LotLightBase* was = nullptr) {
     using namespace ts2::scene;
     auto base = std::make_shared<LotLightBase>();
+    base->lighting = assets.lightingFor(saved.lightingFile);
     base->lot = saved;
     base->fromGround = ts2::content::fromGroundStorey(saved);
     const auto& lot = base->lot;
@@ -613,7 +615,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     if (!base) {
         return nullptr;
     }
-    const auto& lighting = assets.lighting();
+    const auto& lighting = *base->lighting;
     auto out = std::make_shared<LotLight>();
     const auto* state = ts2::content::findState(lighting, stateName, &out->state);
     if (state == nullptr) {
@@ -625,6 +627,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     }
     out->settings = lotlighting::settingsFor(lighting, *state);
     lotlightobjects::Queries queries;
+    queries.lighting = &lighting;
     queries.roomAt = base->roomAt;
     queries.beams = objectlights::lightsByType() && stateName != kCreateSimLighting;
     queries.materials = lampMaterials;
@@ -876,6 +879,8 @@ ts2::scene::ObjectLighting outdoorLotLight(const LotLight& light, const ts2::sce
     placeLights(out, place);
     return out;
 }
+
+const ts2::content::Lighting& lotLighting(const LotLightBase& base) { return *base.lighting; }
 
 const std::string& lotLightState(const LotLight& light) { return light.state; }
 

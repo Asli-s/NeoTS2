@@ -61,6 +61,8 @@ struct Queries {
     std::function<std::vector<std::string>(std::uint32_t object)> materials;
     // One the saved lot doesn't have, or has elsewhere, shines from where it stands now.
     const std::vector<LiveObject>* live = nullptr;
+    // The lot's lighting settings, or null for the install's.
+    const content::Lighting* lighting = nullptr;
 };
 
 struct Found {

@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::content {
@@ -84,7 +85,11 @@ struct Lighting {
     const LightAttributes* light(const std::string& name) const;
 };
 
-Lighting readLighting(const std::vector<Product>& products);
+// `lotFile` is a lot's own lighting file, read after the products' (see lotLightingFile).
+Lighting readLighting(const std::vector<Product>& products, const std::filesystem::path& lotFile = {});
+// The file `name` in the products' Lights folders, the newest product's. Empty when none has it, or for a name
+// that could lead out of the folder, as lots from others may hold any.
+std::optional<std::filesystem::path> lotLightingFile(const std::vector<Product>& products, std::string_view name);
 // The same read from one file's text (its includes are not followed).
 Lighting readLightingText(const std::string& text);
 

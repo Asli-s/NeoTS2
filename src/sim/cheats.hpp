@@ -102,10 +102,11 @@ private:
 
 // What a cheat asks of the lot's view, which has the walls, the roofs and the undo history.
 struct LotRequest {
-    enum class What { DeleteWalls, DeleteFences, DeleteHalfWalls, DeleteAwnings, DeleteObjects, AllRoofSlopes, PickedRoofSlope, StretchSkeleton };
+    enum class What { DeleteWalls, DeleteFences, DeleteHalfWalls, DeleteAwnings, DeleteObjects, AllRoofSlopes, PickedRoofSlope, StretchSkeleton, LightingFile };
     What what{};
     float number = 0;               // the slope in degrees, or the stretch
     std::uint32_t objectType = 0;  // what DeleteObjects sells, by object definition field 0x09
+    std::string file;              // LightingFile's, or empty for the game's own light
 };
 
 // What a line typed into the cheat window did.

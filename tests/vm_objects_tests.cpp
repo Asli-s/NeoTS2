@@ -7671,6 +7671,9 @@ void buildCheatsAskTheLotsView() {
     CHECK(run("stretchSkeleton 1.5").request->number == 1.5f && run("stretchSkeleton 0").request->number == 0.02f && !run("stretchSkeleton nan").ok);
     CHECK(run("roofSlopeAngle 15*3").request->number == 45.0f);
     CHECK(!runCheat(properties, nullptr, "stretchSkeleton 2").request);
+    CHECK(run("setLotLightingFile Night.txt").request->file == "Night.txt" && run("setlotlightingfile CLEAR").request->file.empty());
+    CHECK(run("setLotLightingFile").ok && !run("setLotLightingFile").request && !run("setLotLightingFile a b").request);
+    CHECK(!runCheat(properties, nullptr, "setLotLightingFile Night.txt").request);
     CHECK(run("AgeSimsCheat on").ok && properties.ageSims() && run("addNeighborToFamilyCheat on").ok && properties.addNeighborToFamily());
     CHECK(run("vsync on").ok && properties.get("deviceVsynch") && run("vsync off").ok && !properties.get("deviceVsynch"));
 }

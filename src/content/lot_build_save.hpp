@@ -14,6 +14,10 @@ namespace ts2::content {
 // written. Returns how many were.
 int putBuildRecords(dbpf::PackageImage& package, const Lot& lot);
 
+// Puts only the name of the lot's own lighting file back, for a lot nothing was built on. Returns 1 when
+// the package held another name, else 0.
+int putLightingFile(dbpf::PackageImage& package, const Lot& lot);
+
 // The names of missing patterns' stand-ins are not compared, as the shipped files of one building differ there.
 bool sameBuilding(const dbpf::PackageImage& a, const dbpf::PackageImage& b);
 bool sameLotBounds(const dbpf::PackageImage& a, const dbpf::PackageImage& b);

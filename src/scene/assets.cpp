@@ -28,7 +28,10 @@
 #include <fstream>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 
 namespace fs = std::filesystem;
 namespace sg = ts2::scenegraph;
@@ -82,6 +85,7 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
     skinCatalogProducts_ = scene::skinCatalogProducts(products);
     catalogBins_ = catalogBinPackages(products);
     lighting_ = content::readLighting(products);
+    products_ = products;
     scriptMaterials_ = content::scriptMaterials(products);
     if (const auto props = content::newestDataFile(products, "Res/Config/globalProps.xml")) {
         pagodaTuning_ = content::pagodaTuning(content::readPropsFile(*props));
@@ -148,6 +152,26 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
     content::addInstallPackages(catalog_, content::catalogPackages(products, "Patterns"));
     addDownloads();
     readCatalog();
+}
+
+std::shared_ptr<const content::Lighting> Assets::lightingFor(const std::optional<std::string>& file) {
+    const auto shared = [this] { return std::shared_ptr<const content::Lighting>(std::shared_ptr<const void>{}, &lighting_); };
+    if (!file) {
+        return shared();
+    }
+    const auto path = content::lotLightingFile(products_, *file);
+    if (!path) {
+        return shared();
+    }
+    // The cheat typed again after the file was edited reads it anew.
+    std::error_code error;
+    const auto edited = static_cast<std::int64_t>(std::filesystem::last_write_time(*path, error).time_since_epoch().count());
+    const std::string name = "lot lighting " + lower(*file) + " " + std::to_string(edited);
+    auto kept = derived(name);
+    if (!kept) {
+        kept = keepDerived(name, std::make_shared<const content::Lighting>(content::readLighting(products_, *path)));
+    }
+    return std::static_pointer_cast<const content::Lighting>(kept);
 }
 
 std::shared_ptr<const void> Assets::derived(const std::string& name) const {

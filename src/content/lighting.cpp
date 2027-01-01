@@ -446,6 +446,19 @@ float Lighting::number(const std::string& name, float fallback) const {
 
 namespace {
 
+// The products' Lights folders, the oldest product's first.
+std::vector<fs::path> lightsFolders(const std::vector<Product>& products) {
+    auto ordered = products;
+    std::stable_sort(ordered.begin(), ordered.end(), [](const Product& a, const Product& b) { return a.releaseOrder < b.releaseOrder; });
+    std::vector<fs::path> out;
+    for (const auto& product : ordered) {
+        for (const auto& objects : product.objectPackages) {
+            out.push_back(dataFolder(objects) / "Res" / "Lights");
+        }
+    }
+    return out;
+}
+
 // The game's lights, states and values stay as they are, and nothing one script sets reaches the next.
 void addDownloadedLights(Lighting& out, Reader& reader) {
     const auto scripts = downloadedScripts();
@@ -472,19 +485,34 @@ void addDownloadedLights(Lighting& out, Reader& reader) {
 
 } // namespace
 
-Lighting readLighting(const std::vector<Product>& products) {
+std::optional<fs::path> lotLightingFile(const std::vector<Product>& products, std::string_view name) {
+    constexpr std::size_t kLongestName = 200;
+    const auto plain = [](char c) { return c >= ' ' && c <= '~' && std::string_view("/\\:*?\"<>|").find(c) == std::string_view::npos; };
+    if (name.empty() || name.size() > kLongestName || name.find_first_not_of(". ") == std::string_view::npos || !std::ranges::all_of(name, plain)) {
+        return std::nullopt;
+    }
+    std::optional<fs::path> found;
+    for (const fs::path& folder : lightsFolders(products)) {
+        std::error_code error;
+        if (fs::path file = paths::anyCase(folder / name); fs::is_regular_file(file, error)) {
+            found = std::move(file);
+        }
+    }
+    return found;
+}
+
+Lighting readLighting(const std::vector<Product>& products, const fs::path& lotFile) {
     Lighting out;
     Reader reader{out};
-    auto ordered = products;
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Product& a, const Product& b) { return a.releaseOrder < b.releaseOrder; });
     std::set<fs::path> seen;
-    for (const auto& product : ordered) {
-        for (const auto& objects : product.objectPackages) {
-            const fs::path file = paths::anyCase(dataFolder(objects) / "Res" / "Lights" / "Lighting.txt");
-            if (seen.insert(file).second) {
-                reader.file(file, 0);
-            }
+    for (const fs::path& folder : lightsFolders(products)) {
+        const fs::path file = paths::anyCase(folder / "Lighting.txt");
+        if (seen.insert(file).second) {
+            reader.file(file, 0);
         }
+    }
+    if (!lotFile.empty()) {
+        reader.file(lotFile, 0);
     }
     readPackagedScripts(reader, products);
     addDownloadedLights(out, reader);

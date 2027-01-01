@@ -698,7 +698,7 @@ int main(int argc, char** argv) {
                 lot.globals[ts2::sim::global::kMinute] = static_cast<std::int16_t>(options.minute);
             }
             const auto stats = ts2::scene::addLot(builder, lot, utf8Path(argv[2]));
-            lightState = options.lightState.empty() ? app::savedLightingState(assets.lighting(), lot) : options.lightState;
+            lightState = options.lightState.empty() ? app::savedLightingState(*assets.lightingFor(lot.lightingFile), lot) : options.lightState;
             app::setLotLightOptions({.sunApart = options.sunShadows, .lampShadows = options.lampShadows});
             lightBase = app::lightLot(assets, builder.scene(), lot, utf8Path(argv[2]), lightState);
             ts2::diag::info(std::format("{} objects, {} walls, {} roofs, {} terrain paints", stats.objects, stats.walls, stats.roofs,

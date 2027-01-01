@@ -4176,6 +4176,7 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: roofSlopeAngle      : Slope Angle in Degrees [15 - 75] (45 is default)",
         "TSCheatSystem: setHighestAllowedLevel: [level] Sets the highest allowed level",
         "TSCheatSystem: setHour             : [0-23] sets the hour of the day",
+        "TSCheatSystem: setLotLightingFile  : [filename.txt] or [clear] override some of the parameters present in the lighting.txt file with filename.txt file present in lights folder, clear clears if any file is present",
         "TSCheatSystem: setQuarterTilePlacement: args: [on | off] Turns quarter tile placement on/off.",
         "TSCheatSystem: showHeadlines       : [on|off] - Shows/Hides all thought bubbles, speech ballons etc",
         "TSCheatSystem: slowMotion          : [0-8] slows the animation timer (0=normal speed)",

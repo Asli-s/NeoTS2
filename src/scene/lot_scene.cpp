@@ -1409,7 +1409,7 @@ void rebuildLotGround(SceneBuilder& builder, const content::Lot& lot, const Ligh
 }
 
 LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const std::filesystem::path& lot, bool logObjects) {
-    builder.scene().objectLighting = objectDaylight(builder.assets().lighting());
+    builder.scene().objectLighting = objectDaylight(*builder.assets().lightingFor(loaded.lightingFile));
     return lotscene::LotSceneBuilder(builder, loaded, lot, logObjects).build();
 }
 

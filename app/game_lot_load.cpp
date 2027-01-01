@@ -223,7 +223,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             builder.setFloorAllowed([&support](int level, int x, int y) { return support.allowed(level, x, y); });
             ts2::scene::addLot(builder, lot, file);
             builder.setFloorAllowed({});
-            built.lightState = createSim ? app::kCreateSimLighting : app::savedLightingState(assets.get()->lighting(), lot);
+            built.lightState = createSim ? app::kCreateSimLighting : app::savedLightingState(*assets.get()->lightingFor(lot.lightingFile), lot);
             const auto standing = footprint ? std::optional<app::LotStanding>(app::LotStanding{footprint->id, footprint->place, casters}) : std::nullopt;
             built.light = app::lightLot(*assets.get(), builder.scene(), lot, file, built.lightState, true, standing ? &*standing : nullptr);
             built.imageKeys = builder.imageKeys();
@@ -454,7 +454,7 @@ void Game::connectBuyHand() {
 }
 
 void Game::takeLotLight(LotBuilt& built) {
-    const auto* state = ts2::content::findState(assets_.get()->lighting(), built.lightState);
+    const auto* state = ts2::content::findState(built.light ? app::lotLighting(*built.light) : assets_.get()->lighting(), built.lightState);
     const std::array<float, 3> environment = state ? state->environment : std::array<float, 3>{1, 1, 1};
     renderer_.setImposterLight(environment);
     lotDaylight_ = std::make_unique<app::LotDaylight>(std::move(built.light), built.lightState, environment, built.place, !createSim_);

@@ -53,6 +53,8 @@ struct LotStanding {
 // What lighting a lot needs that does not change with the lighting state, kept from when the lot was
 // first lit so that it can be lit again in another state while it is played.
 struct LotLightBase;
+// The lighting settings the lot is lit by, its own lighting file's among them.
+const ts2::content::Lighting& lotLighting(const LotLightBase& base);
 // A lot's light in one lighting state, gathered from the game's files and then worked out.
 struct LotLight;
 

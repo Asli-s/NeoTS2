@@ -132,11 +132,13 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
     if (key.type == types::kWorldDatabase) {
         auto record = worlddb::readAnyVersion(bodyOf(resource));
         if (!record || !lot.worldBounds ||
-            (record->values[kLowestLevel] == lot.worldBounds->minLevel && record->values[kHighestLevel] == lot.worldBounds->maxLevel)) {
+            (record->values[kLowestLevel] == lot.worldBounds->minLevel && record->values[kHighestLevel] == lot.worldBounds->maxLevel &&
+             record->text == lot.lightingFile)) {
             return std::nullopt;
         }
         record->values[kLowestLevel] = lot.worldBounds->minLevel;
         record->values[kHighestLevel] = lot.worldBounds->maxLevel;
+        record->text = lot.lightingFile;
         return worlddb::writeRecord(*record);
     }
     if (key.type == types::kLotTexture) {
@@ -229,6 +231,17 @@ void copyBuilding(dbpf::PackageImage& to, const dbpf::PackageImage& from) {
             to.dataOrder.push_back(to.resources.size() - 1);
         }
     }
+}
+
+int putLightingFile(dbpf::PackageImage& package, const Lot& lot) {
+    const auto world = std::ranges::find(package.resources, types::kWorldDatabase, [](const auto& r) { return r.key.type; });
+    auto record = world != package.resources.end() ? worlddb::readAnyVersion(bodyOf(*world)) : std::nullopt;
+    if (!record || record->text == lot.lightingFile) {
+        return 0;
+    }
+    record->text = lot.lightingFile;
+    *world = dbpf::storeResource(world->key, worlddb::writeRecord(*record));
+    return 1;
 }
 
 int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {

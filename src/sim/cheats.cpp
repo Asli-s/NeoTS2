@@ -78,6 +78,7 @@ constexpr Command kCommands[] = {
     {"run", "*[absolutePath] Execute all cheats, line by line, in the specified file."},
     {"setHighestAllowedLevel", "[level] Sets the highest allowed level"},
     {"setHour", "[0-23] sets the hour of the day"},
+    {"setLotLightingFile", "[filename.txt] or [clear] override some of the parameters present in the lighting.txt file with filename.txt file present in lights folder, clear clears if any file is present"},
     {"setQuarterTilePlacement", "args: [on | off] Turns quarter tile placement on/off."},
     {"showHeadlines", "[on|off] - Shows/Hides all thought bubbles, speech ballons etc"},
     {"slowMotion", "[0-8] slows the animation timer (0=normal speed)"},
@@ -488,6 +489,15 @@ CheatResult runCommand(CheatProperties& properties, CheatLot* lot, const CheatWo
         result.ok = true;
         if (typed("-on") || typed("-off")) {
             properties.faceBlendLimits = typed("-on");
+        }
+        return result;
+    }
+    if (sameNoCase(name, "setLotLightingFile")) {
+        result.ok = true;
+        if (lot != nullptr && args.size() == 2 && !args[1].empty()) {
+            LotRequest request{LotRequest::What::LightingFile};
+            request.file = sameNoCase(args[1], "clear") ? std::string() : std::string(args[1]);
+            result.request = std::move(request);
         }
         return result;
     }

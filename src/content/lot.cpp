@@ -12,6 +12,7 @@
 #include "formats/scenegraph.hpp"
 #include "formats/simi.hpp"
 #include "formats/srel.hpp"
+#include "formats/world_db.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,7 @@ constexpr std::size_t kObjectIdField = 0x0B;
 constexpr std::uint32_t kRoomGraphInstance = 5;
 
 // cWorldDB: the usual 64-byte name, class id, version and class name, then six ints. Versions from 7
-// add a flag and, when it is set, a string after them, which nothing reads.
+// add a flag and, when it is set, the name of the lot's lighting file.
 WorldBounds parseWorldBounds(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
     r.skip(64);
@@ -296,7 +297,11 @@ Lot loadLot(const std::filesystem::path& path) {
             }
         } else if (e.key.type == types::kWorldDatabase) {
             try {
-                lot.worldBounds = parseWorldBounds(package.read(e));
+                const auto body = package.read(e);
+                lot.worldBounds = parseWorldBounds(body);
+                if (auto record = worlddb::readRecord(body)) {
+                    lot.lightingFile = std::move(record->text);
+                }
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("world bounds: ") + ex.what()});
             }

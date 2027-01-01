@@ -1523,6 +1523,8 @@ private:
     void smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2>& at);
     // What the cheats ask of the lot (game_lot_cheats.cpp). Each change is one step for undo.
     void runLotCheat(const ts2::sim::LotRequest& request);
+    // Lights the lot with `file` of the Lights folder over the game's settings, and saves its name with the lot.
+    void changeLotLighting(const std::string& file);
     // Takes out every wall whose style is `wanted`, with its refund and what hangs on it. One in use, one the
     // wall tool may not take or one an awning needs stays.
     void demolishAll(const std::function<bool(std::uint32_t style)>& wanted);

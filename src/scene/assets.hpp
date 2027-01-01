@@ -239,6 +239,9 @@ public:
 
     // The game's lighting settings (Lights/Lighting.txt of every product).
     const content::Lighting& lighting() const { return lighting_; }
+    // The same with a lot's own lighting file read over it (see content::Lot::lightingFile). Without one, or when
+    // no product has the file, lighting() itself. Safe from any thread.
+    std::shared_ptr<const content::Lighting> lightingFor(const std::optional<std::string>& file);
     // The install's pagoda roof settings (globalProps.xml).
     const content::PagodaTuning& pagodaTuning() const { return pagodaTuning_; }
     // How see-through the water in a lot's ponds is by its depth (the newest product's
@@ -379,6 +382,7 @@ private:
     void addDownloads();
     content::BuildScripts scripts_;
     content::Lighting lighting_;
+    std::vector<content::Product> products_;  // for a lot's own lighting file
     content::ScriptMaterials scriptMaterials_;
     content::PagodaTuning pagodaTuning_;
     terrainwater::AlphaCurve waterAlphaCurve_;

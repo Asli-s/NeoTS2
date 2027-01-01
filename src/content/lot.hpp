@@ -74,6 +74,8 @@ std::vector<CurvedPoolCorner> curvedPoolCorners(std::span<const std::uint8_t> da
 
 struct Lot {
     std::optional<WorldBounds> worldBounds;
+    // The file in the Lights folder that changes the lighting on this lot, by setLotLightingFile.
+    std::optional<std::string> lightingFile;
     objt::ObjectTypeTable types;
     objm::ObjectMap objectMap;
     objm::ObjectGroups objectGroups;  // ObjM instance 2

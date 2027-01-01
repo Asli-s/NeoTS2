@@ -1565,6 +1565,38 @@ void packagesAddedToTheCatalogAreRead() {
     fs::remove_all(root, ec);
 }
 
+void lotLightingFilesGoOverTheGames() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-lot-lighting-test-" + std::to_string(std::random_device{}()));
+    const auto write = [](const fs::path& path, const std::string& text) { testres::writeFile(path, {text.begin(), text.end()}); };
+    const fs::path base = root / "Double Deluxe/Base/TSData/Res", later = root / "Double Deluxe/EP2/TSData/Res";
+    for (const fs::path& res : {base, later}) {
+        testres::writeFile(res / "Objects/objects.package", testres::package({}));
+    }
+    write(base / "Lights/Lighting.txt", "set strength 1\nset other 1\nlightingState day\nportalSaturation 0.5\nskylight (1,1,1) 1\nend\n");
+    write(later / "Lights/Lighting.txt", "set strength 2\n");
+    write(base / "Lights/mine.txt", "set strength 8\n");
+    write(later / "Lights/Mine.txt", "set strength 9\nlightingState day\nportalSaturation 1\nend\n");
+    write(base / "Lights/old.txt", "set strength 7\n");
+    write(base / "secret.txt", "set strength 6\n");
+
+    const auto products = ts2::content::findProducts(root);
+    const auto with = [&](std::string_view name) {
+        const auto file = ts2::content::lotLightingFile(products, name);
+        return ts2::content::readLighting(products, file.value_or(fs::path()));
+    };
+    CHECK(with("none.txt").number("strength", 0) == 2 && with("old.txt").number("strength", 0) == 7);
+    const auto mine = with("mine.TXT");
+    CHECK(mine.number("strength", 0) == 9 && mine.number("other", 0) == 1);
+    CHECK(mine.states.at("day").portalSaturation == 1 && mine.states.at("day").hasSkylight);
+    for (const char* name : {"", "..", "../secret.txt", "..\\secret.txt", "C:secret.txt", "clear"}) {
+        CHECK(!ts2::content::lotLightingFile(products, name));
+    }
+    CHECK(!ts2::content::lotLightingFile(products, std::string(5000, 'a')));
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
 void downloadedScriptsAddItems() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("neots2-script-mods-test-" + std::to_string(std::random_device{}()));
@@ -4076,6 +4108,7 @@ void aStoreyOpensAsTheGame() {
     worlddb::Record world;
     world.values = {0, 0, 0, 1, 1, 0};
     world.text = "name";
+    lot.lightingFile = "name";
     add(types::kWorldDatabase, 0, worlddb::writeRecord(world));
 
     CHECK(!content::openStoreysTo(lot, 0));
@@ -4126,6 +4159,12 @@ void aStoreyOpensAsTheGame() {
         return 99;
     };
     CHECK(lowestSaved(dug) == 0);
+    auto relit = lot;
+    relit.lightingFile = "night.txt";
+    auto relitImage = image, sameImage = image;
+    CHECK(content::putBuildRecords(relitImage, relit) == content::putBuildRecords(sameImage, lot) + 1);
+    auto onlyRelit = image;
+    CHECK(content::putLightingFile(onlyRelit, lot) == 0 && content::putLightingFile(onlyRelit, relit) == 1 && content::putLightingFile(onlyRelit, relit) == 0);
     dug.grids.at(content::kFloorGridInstance).elements[0] = 1;
     CHECK(!content::storeyBelowEmpty(dug) && lowestSaved(dug) == -1);
     dug.grids.at(content::kFloorGridInstance).elements[0] = 0;
@@ -5975,6 +6014,7 @@ std::vector<Test> contentTests() {
         {"strips leave custom colours out when they are off", stripsLeaveCustomColoursOutWhenTheyAreOff},
         {"Downloads come in the order Windows lists them", downloadsComeInWindowsOrder},
         {"Downloaded scripts add items", downloadedScriptsAddItems},
+        {"Lot lighting files go over the game's", lotLightingFilesGoOverTheGames},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
         {"custom content in use on a lot is found", customContentInUseOnALot},
         {"material scripts define materials", materialScriptsDefineMaterials},

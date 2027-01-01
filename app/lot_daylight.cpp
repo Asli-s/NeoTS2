@@ -132,8 +132,9 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     // A saved lamp shines only while the object with its id is still of its type. The id of one
     // gone, or never loaded, goes to the next object created, such as a social interaction's.
     // Its scripts set how strongly, where the lighting state listens to them (Create a Sim's doesn't).
-    const auto scriptsSetLamps = [&assets](const std::string& name) {
-        const auto* state = ts2::content::findState(assets.lighting(), name);
+    const ts2::content::Lighting& lighting = base_ ? lotLighting(*base_) : assets.lighting();
+    const auto scriptsSetLamps = [&lighting](const std::string& name) {
+        const auto* state = ts2::content::findState(lighting, name);
         return !state || state->scriptsSetLamps;
     };
     auto strengthOf = [&world, listens = scriptsSetLamps(state_)](std::uint32_t id, std::uint32_t guid) {
@@ -168,7 +169,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || conditions != conditions_)) {
         timeOfDay_ = globals[ts2::sim::global::kTimeOfDay];
         conditions_ = conditions;
-        if (auto byClock = ts2::content::lotLightingState(assets.lighting(), timeOfDay_, conditions); !byClock.empty()) {
+        if (auto byClock = ts2::content::lotLightingState(lighting, timeOfDay_, conditions); !byClock.empty()) {
             wanted = std::move(byClock);
         }
     }
@@ -202,11 +203,11 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     state_ = lotLightState(*light);
     // A fade still running keeps its length, unless a switched lamp or a change to the lot needs
     // a longer one.
-    const auto* state = ts2::content::findState(assets.lighting(), state_);
+    const auto* state = ts2::content::findState(lighting, state_);
     const double stateFade = state ? ts2::content::fadeInSeconds(*state) : 0.0;
     workingFade_ = fade_ < 1 ? fadeSeconds_ : 0.0;
     if (lampSwitched) {
-        workingFade_ = std::max(workingFade_, lampFadeSeconds(assets.lighting()));
+        workingFade_ = std::max(workingFade_, lampFadeSeconds(lighting));
     }
     if (changedLot) {
         workingFade_ = std::max(workingFade_, stateFade);
