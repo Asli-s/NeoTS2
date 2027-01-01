@@ -259,10 +259,12 @@ private:
                 {}};
     }
 
+    static constexpr const char* kClickDoneSound = "{00000000,ff4a5202}";  // ui_secondary_button
+
     static ts2::ui::Window button(std::uint32_t id, int x, int y, int w, int h) {
         return {{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"id", std::format("0x{:08x}", id)}, {"area", area(x, y, w, h)},
                  {"showcaption", "yes"}, {"font", kButtonFont}, {"colorfontnormal", kTextColor}, {"colorfontdisabled", kTextColor},
-                 {"align", "center"}, {"image", "{499db772,a9500630}"}},
+                 {"align", "center"}, {"image", "{499db772,a9500630}"}, {"btnupsnd", kClickDoneSound}},
                 {}};
     }
 
