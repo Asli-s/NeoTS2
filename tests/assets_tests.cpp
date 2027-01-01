@@ -629,8 +629,8 @@ void onlyTheNullTypeHidesAGroup() {
         ts2::scene::Assets assets(root);
         ts2::scene::SceneBuilder builder(assets);
         const auto drawn = [&](const char* material) { return builder.model("lamp", {{material, "square"}}) >= 0; };
-        CHECK(drawn("solid_null") && drawn("clear_null") && !drawn("off") && !drawn("scalp_null") && !drawn("missing_null"));
-        CHECK(!builder.drawsNothing("Solid_Null") && builder.drawsNothing("OFF") && builder.drawsNothing("missing_null") && !builder.drawsNothing("missing"));
+        CHECK(drawn("solid_null") && drawn("clear_null") && !drawn("off") && !drawn("scalp_null") && !drawn("missing_null") && !drawn("guoboff"));
+        CHECK(!builder.drawsNothing("Solid_Null") && builder.drawsNothing("OFF") && builder.drawsNothing("missing_null") && builder.drawsNothing("GUOBOff") && !builder.drawsNothing("missing"));
         const auto& clear = builder.scene().materials[static_cast<std::size_t>(builder.material("clear_null"))];
         CHECK(clear.alpha == ts2::scene::AlphaMode::Blend && clear.color[3] == 0);
     }

@@ -747,12 +747,16 @@ void warnMissingTexture(Assets& assets, const std::string& material, const std::
 
 } // namespace
 
+// The name the game gives a shadow group it hides. No file has a material of that name, and a lot can be
+// saved with it.
+constexpr std::string_view kHiddenShadow = "guoboff";
+
 bool SceneBuilder::drawsNothing(const std::string& name) {
     const std::string key = lower(name);
     if (const auto it = drawsNothing_.find(key); it != drawsNothing_.end()) {
         return it->second;
     }
-    bool nothing = namedNull(name);
+    bool nothing = namedNull(name) || key == kHiddenShadow;
     if (const auto scripted = fromScript(assets_.scriptMaterial(name))) {
         nothing = isNullMaterial(*scripted, name);
     } else if (const auto data = assets_.byName(kTxmt, name + "_txmt")) {
