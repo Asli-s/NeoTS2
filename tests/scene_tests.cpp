@@ -3759,6 +3759,18 @@ void clipsWeighMorphs() {
     cached.clear();
     ts2::scene::mixMorphWeights(other, clips, cached, &bindings, 0);
     CHECK(cached.size() == 1 && cached[0] == 2.0f);
+    ts2::scene::Mesh face;
+    face.morphs = {{"other", "l_brow"}, {"other", "r_brow"}};
+    const auto oneBrow = clipWith("other", "l_brow", 0.5f);
+    auto browMirrored = *oneBrow;
+    browMirrored.mirrored = true;
+    std::vector<LayeredClip> one(1);
+    for (const auto* clip : {static_cast<const ts2::scene::RigAnimation*>(oneBrow.get()), static_cast<const ts2::scene::RigAnimation*>(&browMirrored)}) {
+        one[0].animation = clip;
+        cached.clear();
+        ts2::scene::mixMorphWeights(face, one, cached, &bindings, 1);
+        CHECK(cached[0] == (clip->mirrored ? 0.0f : 0.5f) && cached[1] == (clip->mirrored ? 0.5f : 0.0f));
+    }
     // An eye target's channels give the eyes' direction (two values) and each eye's stretch.
     auto eyes = std::make_shared<ts2::anim::Animation>();
     ts2::anim::Animation::MorphTarget target;
@@ -3787,6 +3799,18 @@ void clipsWeighMorphs() {
     std::array<float, 4> values{0, 0, 0, 0.3f};
     ts2::scene::mixEyes(eyeClips, values);
     CHECK(values[0] == 0.05f && values[1] == -0.02f && values[2] == 0.1f && values[3] == 0.3f);
+    eyes->morphTargets[0].channels[1].name = "l_eyestretch";
+    auto lookingMirrored = looking;
+    lookingMirrored.mirrored = true;
+    eyeClips[0].animation = &lookingMirrored;
+    values = {0, 0, 0.3f, 0};
+    ts2::scene::mixEyes(eyeClips, values);
+    CHECK(values[0] == 0.05f && values[1] == 0.02f && values[2] == 0.3f && values[3] == 0.1f);
+    eyeClips.push_back(eyeClips[0]);
+    eyeClips[0].weight = eyeClips[1].weight = 0.5f;
+    eyeClips[1].animation = &looking;
+    ts2::scene::mixEyes(eyeClips, values);
+    CHECK(values[0] == 0.05f && std::abs(values[1]) < 1e-6f);
     // The morph mixing leaves eye targets alone.
     mesh.morphs = {{"*", "eyedirection"}};
     weights.clear();

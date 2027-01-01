@@ -638,7 +638,7 @@ float channelValue(const anim::Channel& channel, std::size_t component, float ms
 namespace {
 
 // The morph channels of `a` that weigh a morph of `mesh`, each with that morph.
-std::vector<MorphBindings::Binding> bindMorphs(const Mesh& mesh, const anim::Animation& a) {
+std::vector<MorphBindings::Binding> bindMorphs(const Mesh& mesh, const anim::Animation& a, bool mirrored) {
     std::vector<MorphBindings::Binding> bound;
     constexpr std::size_t kMost = 0xFFFF;
     for (std::size_t t = 0; t < a.morphTargets.size() && t <= kMost; ++t) {
@@ -652,8 +652,9 @@ std::vector<MorphBindings::Binding> bindMorphs(const Mesh& mesh, const anim::Ani
             if (channel.additive() || channel.components.empty()) {
                 continue;
             }
+            const std::string name = mirrored ? mirroredJointName(channel.name) : channel.name;
             for (std::size_t m = 0; m < mesh.morphs.size() && m < Primitive::kNoMorph; ++m) {
-                if ((anyGroup || sameName(target.group, mesh.morphs[m].group)) && sameName(channel.name, mesh.morphs[m].name)) {
+                if ((anyGroup || sameName(target.group, mesh.morphs[m].group)) && sameName(name, mesh.morphs[m].name)) {
                     bound.push_back({static_cast<std::uint16_t>(t), static_cast<std::uint16_t>(c), static_cast<std::uint8_t>(m)});
                     break;
                 }
@@ -691,15 +692,15 @@ void mixMorphWeights(const Mesh& mesh, std::span<const LayeredClip> clips, std::
         }
         const std::vector<MorphBindings::Binding>* bound = nullptr;
         if (bindings != nullptr && meshIndex >= 0) {
-            auto [entry, added] = bindings->entries.try_emplace({meshIndex, shared.get()});
+            auto [entry, added] = bindings->entries.try_emplace({meshIndex, shared.get(), clip.animation->mirrored});
             if (added || entry->second.morphs != mesh.morphs) {
                 entry->second.animation = shared;
                 entry->second.morphs = mesh.morphs;
-                entry->second.bound = bindMorphs(mesh, *shared);
+                entry->second.bound = bindMorphs(mesh, *shared, clip.animation->mirrored);
             }
             bound = &entry->second.bound;
         } else {
-            local = bindMorphs(mesh, *shared);
+            local = bindMorphs(mesh, *shared, clip.animation->mirrored);
             bound = &local;
         }
         for (const auto& b : *bound) {
@@ -738,20 +739,22 @@ void mixEyes(std::span<const LayeredClip> clips, std::array<float, 4>& eyes) {
                 if (channel.additive() || channel.components.empty()) {
                     continue;
                 }
-                const auto add = [&](std::size_t at, std::size_t component) {
+                const bool mirrored = clip.animation->mirrored;
+                const std::string name = mirrored ? mirroredJointName(channel.name) : channel.name;
+                const auto add = [&](std::size_t at, std::size_t component, bool otherSide = false) {
                     if (component < channel.components.size()) {
                         const float v = channelValue(channel, component, clip.ms);
                         if (std::isfinite(v)) {
-                            parts[at].push_back({clip.layer, clip.weight, v});
+                            parts[at].push_back({clip.layer, clip.weight, otherSide ? -v : v});
                         }
                     }
                 };
-                if (sameName(channel.name, "eyedirection")) {
+                if (sameName(name, "eyedirection")) {
                     add(0, 0);
-                    add(1, 1);
-                } else if (sameName(channel.name, "l_eyestretch")) {
+                    add(1, 1, mirrored);
+                } else if (sameName(name, "l_eyestretch")) {
                     add(2, 0);
-                } else if (sameName(channel.name, "r_eyestretch")) {
+                } else if (sameName(name, "r_eyestretch")) {
                     add(3, 0);
                 }
             }

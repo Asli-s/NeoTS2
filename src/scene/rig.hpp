@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <span>
 #include <vector>
@@ -282,7 +283,7 @@ struct MorphBindings {
         std::vector<MorphName> morphs;
         std::vector<Binding> bound;
     };
-    std::map<std::pair<int, const anim::Animation*>, Entry> entries;
+    std::map<std::tuple<int, const anim::Animation*, bool>, Entry> entries;
 };
 
 // Poses every actor of a scene at `seconds`, each animation looping from its start: the joint
