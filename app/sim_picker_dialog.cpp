@@ -295,7 +295,9 @@ bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
         }
         const auto row = std::ranges::find(side_[s].rows, window);
         if (row != side_[s].rows.end()) {
-            pick(screen, s, static_cast<std::size_t>(row - side_[s].rows.begin()));
+            const auto index = static_cast<std::size_t>(row - side_[s].rows.begin());
+            side_[s].list.playerPicked(index != side_[s].picked);
+            pick(screen, s, index);
             return false;
         }
     }

@@ -220,6 +220,7 @@ bool OptionsList::clicked(int window) {
         toggled_ = row;
         showChecks();
     } else {
+        box_.playerPicked(row != picked_);
         pick(row);
     }
     return true;

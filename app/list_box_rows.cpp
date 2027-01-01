@@ -83,6 +83,12 @@ void ListBoxRows::showRow(int row) {
     showRows();
 }
 
+void ListBoxRows::playerPicked(bool changed) {
+    if (changed && screen_ != nullptr) {
+        screen_->queueSound("ui_secondary_button");
+    }
+}
+
 bool ListBoxRows::mouseDown(int x, int y, std::uint64_t ms) {
     if (screen_ == nullptr || !scroll_.mouseDown(*screen_, x, y, ms)) {
         return false;

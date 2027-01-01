@@ -209,7 +209,9 @@ bool HireDialog::clicked(ts2::ui::Screen& screen, int window, std::optional<std:
         std::erase(hired_, picked_);
         showHired(screen);
     } else if (const auto row = std::ranges::find(rows_, window); row != rows_.end()) {
-        picked_ = static_cast<std::size_t>(row - rows_.begin());
+        const auto index = static_cast<std::size_t>(row - rows_.begin());
+        list_.playerPicked(index != picked_);
+        picked_ = index;
         showPicked(screen);
     } else {
         sheet_.clicked(window);

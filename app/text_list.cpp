@@ -66,7 +66,9 @@ bool TextList::clicked(ts2::ui::Screen& screen, int window) {
     if (window < 0 || found == rows_.end()) {
         return false;
     }
-    pick(screen, static_cast<int>(found - rows_.begin()));
+    const int row = static_cast<int>(found - rows_.begin());
+    box_.playerPicked(row != picked_);
+    pick(screen, row);
     return true;
 }
 

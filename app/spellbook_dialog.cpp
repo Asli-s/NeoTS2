@@ -188,7 +188,9 @@ bool SpellbookDialog::clicked(ts2::ui::Screen& screen, int window) {
         return false;
     }
     if (const auto row = std::ranges::find(rows_, window); row != rows_.end()) {
-        pick(screen, static_cast<std::size_t>(row - rows_.begin()));
+        const auto index = static_cast<std::size_t>(row - rows_.begin());
+        list_.playerPicked(index != picked_);
+        pick(screen, index);
         return false;
     }
     if (screen.parent(window) == screen.find(root_, kTabPanel)) {

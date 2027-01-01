@@ -351,6 +351,7 @@ bool PhoneBookDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             const bool cell = cells_[i] >= 0 && window == screen.find(cells_[i], kCellButton);
             if (cell || window == rows_[i]) {
+                list_.playerPicked(!cell && i != picked_);
                 picked_ = i;
                 showPicked(screen);
                 break;

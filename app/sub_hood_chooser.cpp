@@ -141,6 +141,7 @@ SubHoodChooser::Answer SubHoodChooser::clicked(ts2::ui::Screen& screen, int wind
     }
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         if (window == rows_[i]) {
+            list_.playerPicked(i != picked_);
             pick(screen, i);
         }
     }

@@ -123,7 +123,9 @@ bool RoommateDialog::clicked(ts2::ui::Screen& screen, int window, std::optional<
         return true;
     }
     if (const auto row = std::ranges::find(rows_, window); row != rows_.end()) {
-        picked_ = static_cast<std::size_t>(row - rows_.begin());
+        const auto index = static_cast<std::size_t>(row - rows_.begin());
+        list_.playerPicked(index != picked_);
+        picked_ = index;
         showPicked(screen);
     }
     return false;

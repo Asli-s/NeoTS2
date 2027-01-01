@@ -40,6 +40,8 @@ public:
     void addRow(int row);
     // Scrolls so that `row` shows. A row below the ones shown becomes the last one shown.
     void showRow(int row);
+    // Call when the player picks a row, not the program. It sounds only when that changes the picked row.
+    void playerPicked(bool changed);
     int width() const { return width_; }
 
     // The mouse, in UI pixels, at `ms` milliseconds. A press on the bar drags its thumb or moves a

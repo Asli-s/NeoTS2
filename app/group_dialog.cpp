@@ -401,6 +401,8 @@ GroupDialog::Answer GroupDialog::clicked(ts2::ui::Screen& screen, int window) {
             continue;
         }
         const auto at = static_cast<std::size_t>(row - windows.begin());
+        // Members show no pick in the window that only picks a group.
+        rows_[which].list.playerPicked((which == kGroups || !setup_.picks) && rows_[which].picked != at);
         if (which == kGroups) {
             pickGroup(screen, std::string(names_[at]));
         } else {

@@ -198,6 +198,7 @@ std::optional<DestinationDialog::Answer> DestinationDialog::clicked(ts2::ui::Scr
     }
     if (const auto row = std::ranges::find(hoodRows_, window); row != hoodRows_.end()) {
         const auto index = static_cast<std::size_t>(row - hoodRows_.begin());
+        hoodList_.playerPicked(index != hood_);
         if (index != hood_) {
             pickHood(screen, index);
         } else {
@@ -206,11 +207,14 @@ std::optional<DestinationDialog::Answer> DestinationDialog::clicked(ts2::ui::Scr
             showPicked(screen);
         }
     } else if (window == laterRow_) {
+        list_.playerPicked(!later_);
         picked_.reset();
         later_ = true;
         showPicked(screen);
     } else if (const auto lot = std::ranges::find(rows_, window); lot != rows_.end()) {
-        picked_ = static_cast<std::size_t>(lot - rows_.begin());
+        const auto index = static_cast<std::size_t>(lot - rows_.begin());
+        list_.playerPicked(index != picked_);
+        picked_ = index;
         later_ = false;
         showPicked(screen);
     }

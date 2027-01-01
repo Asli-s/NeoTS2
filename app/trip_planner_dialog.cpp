@@ -109,7 +109,9 @@ bool TripPlannerDialog::pick(ts2::ui::Screen& screen, Choice& choice, int window
     if (row == choice.rows.end()) {
         return false;
     }
-    choice.picked = static_cast<std::size_t>(row - choice.rows.begin());
+    const auto index = static_cast<std::size_t>(row - choice.rows.begin());
+    choice.list.playerPicked(index != choice.picked);
+    choice.picked = index;
     for (std::size_t i = 0; i < choice.rows.size(); ++i) {
         screen.setTextColor(choice.rows[i], i == choice.picked ? kPickedRowColor : kRowColor);
     }

@@ -172,7 +172,9 @@ bool VacationBenefitsDialog::clicked(ts2::ui::Screen& screen, int window) {
         return false;
     }
     if (const auto row = std::ranges::find(rows_, window); row != rows_.end()) {
-        picked_ = static_cast<std::size_t>(row - rows_.begin());
+        const auto index = static_cast<std::size_t>(row - rows_.begin());
+        list_.playerPicked(index != picked_);
+        picked_ = index;
         refresh(screen);
         showPortrait(screen);
         return false;

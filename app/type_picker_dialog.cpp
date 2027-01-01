@@ -123,6 +123,7 @@ bool TypePickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optiona
     }
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         if (window == rows_[i]) {
+            list_.playerPicked(i != picked_);
             picked_ = i;
             showPicked(screen);
             break;

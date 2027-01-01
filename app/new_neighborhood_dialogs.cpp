@@ -342,6 +342,7 @@ NewNeighborhoodDialogs::Answer NewNeighborhoodDialogs::clicked(ts2::ui::Screen& 
         const std::uint64_t now = pf::ticksNs();
         const bool again = picked_ == index && pickedAt_ != 0 && now - pickedAt_ <= kDoubleClickNs;
         pickedAt_ = now;
+        cityRows_.playerPicked(index != picked_);
         pick(screen, index);
         if (again) {
             pickedAt_ = 0;
