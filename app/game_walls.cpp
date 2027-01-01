@@ -1197,41 +1197,9 @@ const ts2::content::Covering* Game::eyedropCovering(const ts2::scene::Picker::Hi
         return nullptr;
     }
     const auto& instance = lot_.instances[hit.instance];
-    if (instance.part == ts2::scene::Part::Wall && !instance.walls.empty() && lot_.lotWalls && lotContent_->roomGraph) {
-        const int first = lot_.lotWalls->firstWall;
-        const auto thick = static_cast<std::size_t>(instance.walls.front() - first);
-        if (instance.walls.front() < first || thick >= lot_.lotWalls->walls.size()) {
-            return nullptr;
-        }
-        const auto& built = lot_.lotWalls->walls[thick];
-        const auto& points = built.points;
-        const auto& graph = *lotContent_->roomGraph;
-        const auto section = std::find_if(graph.walls.begin(), graph.walls.end(),
-                                          [&](const auto& w) { return w.from == points[0] && w.to == points[1]; });
-        const auto* a = graph.point(points[0]);
-        const auto* b = graph.point(points[1]);
-        if (section == graph.walls.end() || a == nullptr || b == nullptr) {
-            return nullptr;
-        }
-        const auto entry = std::find_if(lotContent_->wallCoverings.begin(), lotContent_->wallCoverings.end(),
-                                        [&](const auto& e) { return e.wall == static_cast<std::uint32_t>(section->id); });
-        if (entry == lotContent_->wallCoverings.end()) {
-            return nullptr;
-        }
-        // The wall graph's x and y are the route's y and x. The left side is the one its room graph's
-        // leftRoom names, where the point turns left from a to b. A side's face is half the wall's
-        // thickness from its middle, and a point nearer is on the wall's top, which has no covering.
-        const auto at = lotLife_->routePoint(point);
-        const float dx = b->x - a->x, dy = b->y - a->y, length = std::sqrt(dx * dx + dy * dy);
-        const float cross = dx * (at[0] - a->y) - dy * (at[1] - a->x);
-        constexpr float kOnFace = 0.8f;
-        if (length <= 0 || std::abs(cross) / length < built.halfThickness * kOnFace) {
-            return nullptr;
-        }
-        const auto pattern = lotContent_->wallPatterns.find(cross < 0 ? entry->left : entry->right);
-        return pattern == lotContent_->wallPatterns.end() || pattern->second.name.empty()
-                   ? nullptr
-                   : lotUi_.covering(pattern->second.name, ts2::content::CoveringKind::Wall);
+    if (instance.part == ts2::scene::Part::Wall) {
+        const auto side = wallSideOf(hit, point);
+        return side && !side->pattern.empty() ? lotUi_.covering(side->pattern, ts2::content::CoveringKind::Wall) : nullptr;
     }
     if (instance.part != ts2::scene::Part::Floor || instance.underside != ts2::scene::Underside::None) {
         return nullptr;

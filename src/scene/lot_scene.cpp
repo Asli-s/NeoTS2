@@ -844,7 +844,7 @@ void LotSceneBuilder::collectStageSides() {
     const std::string fallback = assets_.patternMaterial(style->second.defaultPattern, true);
     auto side = [&](std::uint16_t id) {
         const auto pattern = lot_.stageWallPatterns.find(id);
-        if (id != 0 && pattern != lot_.stageWallPatterns.end()) {
+        if (pattern != lot_.stageWallPatterns.end()) {
             return patternMaterial(pattern->second.name, true);
         }
         return b_.material(fallback) >= 0 ? fallback : std::string();

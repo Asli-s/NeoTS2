@@ -1339,23 +1339,50 @@ std::optional<std::string> WallManager::sidePattern(const WallSegment& segment) 
     return runsAsStored(segment, kept->segment) ? kept->left : kept->right;
 }
 
+bool WallManager::paintSide(std::vector<walllayer::Entry>& coverings, std::map<std::uint16_t, stringmap::Entry>& patterns, std::int32_t id, bool left,
+                            const std::string& name) {
+    const auto c = coveringOf(coverings, id);
+    if (c == coverings.end()) {
+        return false;
+    }
+    std::uint16_t& side = left ? c->left : c->right;
+    // The new pattern is counted first, so it never takes over the old one's id.
+    addPatternTo(patterns, name);
+    releasePatternIn(patterns, side);
+    side = patternIdIn(patterns, name);
+    return true;
+}
+
 bool WallManager::setSidePattern(const WallSegment& segment, const std::string& name) {
     const auto& all = layers_->layers[kAllWalls];
     const auto stored = all ? all->storedOf(segment) : std::nullopt;
     if (!stored) {
         return false;
     }
-    const std::int32_t id = all->idOf(*stored);
-    const auto c = coveringOf(coverings_, id);
-    if (c == coverings_.end()) {
+    return paintSide(coverings_, patterns_, all->idOf(*stored), runsAsStored(segment, *stored), name);
+}
+
+std::optional<std::string> WallManager::stageSidePattern(const WallSegment& segment) const {
+    const auto& stage = layers_->layers[kStageSides];
+    const auto stored = stage && stageCoverings_ != nullptr && stagePatterns_ != nullptr ? stage->storedOf(segment) : std::nullopt;
+    if (!stored) {
+        return std::nullopt;
+    }
+    const auto c = coveringOf(*stageCoverings_, stage->idOf(*stored));
+    if (c == stageCoverings_->end()) {
+        return std::string();
+    }
+    const auto pattern = stagePatterns_->find(runsAsStored(segment, *stored) ? c->left : c->right);
+    return pattern != stagePatterns_->end() ? pattern->second.name : std::string();
+}
+
+bool WallManager::setStageSidePattern(const WallSegment& segment, const std::string& name) {
+    const auto& stage = layers_->layers[kStageSides];
+    const auto stored = stage && stageCoverings_ != nullptr && stagePatterns_ != nullptr ? stage->storedOf(segment) : std::nullopt;
+    if (!stored) {
         return false;
     }
-    std::uint16_t& side = runsAsStored(segment, *stored) ? c->left : c->right;
-    // The new pattern is counted first, so it never takes over the old one's id.
-    addPattern(name);
-    releasePattern(side);
-    side = patternId(name);
-    return true;
+    return paintSide(*stageCoverings_, *stagePatterns_, stage->idOf(*stored), runsAsStored(segment, *stored), name);
 }
 
 bool WallManager::has(const WallSegment& segment) const {

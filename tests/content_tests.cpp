@@ -5480,6 +5480,33 @@ void repaintedSideKeepsPatternIdsApart() {
     CHECK(walls.setSidePattern(side, "blue") && patterns.at(0).name == "blue" && patterns.at(2).uses == 1);
 }
 
+void platformSidesArePaintedApart() {
+    using namespace ts2::content;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings, stageCoverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns, stagePatterns;
+    for (const std::uint32_t graph : {24u, 28u}) {
+        graphs[graph].width = graphs[graph].height = 8;
+        graphs[graph].levels = 1;
+        graphs[graph].rooms = {0};
+    }
+    BuildScripts scripts;
+    scripts.addWallStyles("wall 1\ndefaultPattern \"blank\"\n");
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, 7, 7, 0}, scripts);
+    const WallSegment side{1, 1, 2, 1, 0};
+    CHECK(!walls.stageSidePattern(side) && !walls.setStageSidePattern(side, "green"));
+    walls.setStageSides(&stageCoverings, &stagePatterns);
+    CHECK(!walls.stageSidePattern(side));
+    CHECK(walls.addStageSide(side, "wood", "wood") && walls.add(1, "blue", "red", side));
+    CHECK(walls.setStageSidePattern(side.reversed(), "green"));
+    CHECK(walls.stageSidePattern(side) == "wood" && walls.stageSidePattern(side.reversed()) == "green");
+    CHECK(stagePatterns.size() == 2 && stagePatterns.at(0).uses == 1 && stagePatterns.at(1).name == "green");
+    CHECK(walls.sidePattern(side) == "blue" && walls.sidePattern(side.reversed()) == "red" && patterns.size() == 2);
+    const auto kept = walls.removeStageSide(side);
+    CHECK(kept && kept->left == "wood" && kept->right == "green" && stagePatterns.empty() && !walls.stageSidePattern(side));
+}
+
 // Fences go in the rooms' graph and the graph of every wall, with no patterns, and greenhouse fences
 // also hold up the storey above. A fence arch goes in its own graph and layer only, with a post at
 // every corner of its run, in its own style.
@@ -6024,5 +6051,6 @@ std::vector<Test> contentTests() {
         {"effects join with downloads", effectsJoinWithDownloads},
         {"game files are found in any case", gameFilesAreFoundInAnyCase},
         {"family snapshot shows the family in the middle", familySnapshotShowsTheFamilyInTheMiddle},
+        {"platform sides are painted apart from walls", platformSidesArePaintedApart},
     };
 }

@@ -215,6 +215,8 @@ public:
     bool stageSideOn(const WallSegment& segment) const;
     bool addStageSide(const WallSegment& segment, const std::string& left, const std::string& right);
     std::optional<Kept> removeStageSide(const WallSegment& segment);
+    std::optional<std::string> stageSidePattern(const WallSegment& segment) const;
+    bool setStageSidePattern(const WallSegment& segment, const std::string& name);
     // Writes the layers back to the saved graphs.
     void save();
     // The lot got storeys up to this level (see openStoreysTo).

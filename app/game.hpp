@@ -3408,13 +3408,23 @@ private:
     struct PaintedSide {
         ts2::content::WallSegment side;  // the painted side is the one leftQuarter names
         std::string before, after;
+        bool stage = false;  // a platform's side
     };
+    void paintSide(const PaintedSide& side, const std::string& pattern);
+    std::optional<std::string> sidePatternOf(const ts2::sim::WallPiece& side) const;
     // Paints one side for the plan, as the game's plan takes it. False when it can't be painted or has
     // the pattern already.
     bool planPaint(const ts2::sim::WallPiece& side, const std::string& pattern);
     // The wall side whose face the mouse ray meets first, turned so the face is on its right. None on a
     // wall's top or off the walls.
     std::optional<ts2::sim::WallPiece> wallFaceAt(const std::array<float, 3>& ray);
+    struct WallSide {
+        ts2::sim::WallPiece piece;  // turned so the side is on its right
+        std::string pattern;
+    };
+    // The wall side a hit is on. A platform's side has the type 301, but a wall or fence on its edge,
+    // other than a half wall, is named in its place.
+    std::optional<WallSide> wallSideOf(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) const;
     std::optional<std::array<float, 2>> paintMouse_;  // the mouse in the window, while it is over the lot
     std::optional<ts2::sim::WallPiece> paintHover_;
     bool paintHeld_ = false;
@@ -3423,8 +3433,11 @@ private:
     std::string paintPlanKey_;  // what the plan shown was worked out for
     std::string paintPlanMode_;  // the Ctrl and Shift state and covering it was worked out with
     std::string paintSoundSide_;
-    // The lot's walls and fences as the room outline layers them, made when first needed after the walls change.
-    std::optional<ts2::sim::WallOutline> paintOutline_;
+    // Made when first needed after the walls change.
+    struct PaintOutlines {
+        ts2::sim::WallOutline walls, platforms;
+    };
+    std::optional<PaintOutlines> paintOutline_;
     std::vector<std::vector<PaintedSide>> paintsDone_;  // by the id the history holds
     // After the hand moved, put down, bought, sold or moved back objects: each door and window whose cuts
     // aren't where it stands cuts the wall faces where it stands now instead (none while a sale puts it

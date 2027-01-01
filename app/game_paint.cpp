@@ -47,19 +47,32 @@ bool facesOwnRoom(LotLife& life, const ts2::sim::WallPiece& side) {
 
 } // namespace
 
+void Game::paintSide(const PaintedSide& side, const std::string& pattern) {
+    if (side.stage) {
+        wallManager_->setStageSidePattern(side.side, pattern);
+    } else {
+        wallManager_->setSidePattern(side.side, pattern);
+    }
+}
+
+std::optional<std::string> Game::sidePatternOf(const ts2::sim::WallPiece& side) const {
+    return side.type == kStageWallStyle ? wallManager_->stageSidePattern(segmentOf(side)) : wallManager_->sidePattern(segmentOf(side));
+}
+
 bool Game::planPaint(const ts2::sim::WallPiece& side, const std::string& pattern) {
     const auto& scripts = assets_.get()->buildScripts();
     const auto* fence = assets_.get()->fence(side.type);
     const bool halfWall = fence != nullptr && fence->halfWall;
     const auto style = scripts.wallStyles.find(side.type);
-    // Walls and half walls take paint, fences and the other kinds don't, nor a style without
-    // mayChangeSurface.
+    // Walls, half walls and platforms' sides take paint, fences and the other kinds don't, nor a wall
+    // style without mayChangeSurface.
+    const bool stage = side.type == kStageWallStyle;
     const bool wall = style != scripts.wallStyles.end() && style->second.kind == ts2::content::WallStyle::Kind::Plain;
-    if (!halfWall && (!wall || !style->second.mayChangeSurface)) {
+    if (!stage && !halfWall && (!wall || !style->second.mayChangeSurface)) {
         return false;
     }
     const auto segment = segmentOf(side);
-    const auto current = wallManager_->sidePattern(segment);
+    const auto current = sidePatternOf(side);
     if (!current || sameName(*current, pattern)) {
         return false;
     }
@@ -68,17 +81,17 @@ bool Game::planPaint(const ts2::sim::WallPiece& side, const std::string& pattern
     // price, rounded toward zero. A side planned already sells nothing again.
     constexpr float kSellBack = 0.8f;
     std::int32_t refund = 0;
-    const auto planned = std::find_if(paintPlan_.begin(), paintPlan_.end(), [&](const PaintedSide& p) { return sameSegment(p.side, segment); });
+    const auto planned = std::find_if(paintPlan_.begin(), paintPlan_.end(), [&](const PaintedSide& p) { return p.stage == stage && sameSegment(p.side, segment); });
     if (planned == paintPlan_.end()) {
-        paintPlan_.push_back({segment, *current, pattern});
+        paintPlan_.push_back({segment, *current, pattern, stage});
         refund = static_cast<std::int32_t>(static_cast<float>(price(*current)) * kSellBack);
     } else {
         planned->after = pattern;
     }
-    // Whether taking a half wall's paint off gives money back is not known yet.
-    const bool ownPattern = wall && !style->second.defaultPattern.empty() && sameName(pattern, style->second.defaultPattern);
+    // A half wall has no pattern of its own, so it gives nothing back.
+    const bool ownPattern = style != scripts.wallStyles.end() && !style->second.defaultPattern.empty() && sameName(pattern, style->second.defaultPattern);
     paintPlanCost_ += price(pattern) - (ownPattern ? refund : 0);
-    wallManager_->setSidePattern(segment, pattern);
+    paintSide({segment, {}, {}, stage}, pattern);
     return true;
 }
 
@@ -88,32 +101,78 @@ std::optional<ts2::sim::WallPiece> Game::wallFaceAt(const std::array<float, 3>& 
     const auto hit = lotPicker_.pickAmong(lot_, lotVisible_, eye, ray, [](const ts2::scene::Instance& i) {
         return i.part == ts2::scene::Part::Wall && !i.walls.empty();
     });
-    if (!hit || hit->instance >= lot_.instances.size() || !lot_.lotWalls) {
+    if (!hit) {
         return std::nullopt;
     }
-    const auto& instance = lot_.instances[hit->instance];
+    const std::array<float, 3> point{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
+    const auto side = wallSideOf(*hit, point);
+    return side ? std::optional(side->piece) : std::nullopt;
+}
+
+std::optional<Game::WallSide> Game::wallSideOf(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) const {
+    if (!lotLife_ || !lotContent_ || !lotContent_->roomGraph || !lot_.lotWalls || hit.instance >= lot_.instances.size()) {
+        return std::nullopt;
+    }
+    const auto& instance = lot_.instances[hit.instance];
     const int first = lot_.lotWalls->firstWall;
     if (instance.part != ts2::scene::Part::Wall || instance.walls.empty() || instance.walls.front() < first ||
         static_cast<std::size_t>(instance.walls.front() - first) >= lot_.lotWalls->walls.size()) {
         return std::nullopt;
     }
     const auto& built = lot_.lotWalls->walls[static_cast<std::size_t>(instance.walls.front() - first)];
-    const auto& graph = *lotContent_->roomGraph;
-    const auto section = std::find_if(graph.walls.begin(), graph.walls.end(),
-                                      [&](const auto& w) { return w.from == built.points[0] && w.to == built.points[1]; });
-    const auto* a = graph.point(built.points[0]);
-    const auto* b = graph.point(built.points[1]);
-    if (section == graph.walls.end() || a == nullptr || b == nullptr) {
-        return std::nullopt;
+    const auto entryOf = [](const std::vector<ts2::walllayer::Entry>& coverings, std::int32_t id) {
+        const auto found = std::find_if(coverings.begin(), coverings.end(), [&](const auto& e) { return e.wall == static_cast<std::uint32_t>(id); });
+        return found != coverings.end() ? &*found : nullptr;
+    };
+    const ts2::wallgraph::Point *a = nullptr, *b = nullptr;
+    const ts2::walllayer::Entry* entry = nullptr;
+    const auto* patterns = &lotContent_->wallPatterns;
+    const auto& rooms = *lotContent_->roomGraph;
+    if (built.stageSide) {
+        if (!lotContent_->stageWalls) {
+            return std::nullopt;
+        }
+        // The scene counts platform corners down from -1, apart from the walls' corners.
+        const auto& stages = *lotContent_->stageWalls;
+        const std::int32_t from = -1 - built.points[0], to = -1 - built.points[1];
+        const auto section = std::find_if(stages.walls.begin(), stages.walls.end(), [&](const auto& w) { return w.from == from && w.to == to; });
+        a = stages.point(from);
+        b = stages.point(to);
+        entry = section != stages.walls.end() ? entryOf(lotContent_->stageWallCoverings, section->id) : nullptr;
+        if (entry == nullptr || a == nullptr || b == nullptr) {
+            return std::nullopt;
+        }
+        patterns = &lotContent_->stageWallPatterns;
+        const auto sameCorner = [&](const ts2::wallgraph::Point& p) {
+            return std::find_if(rooms.points.begin(), rooms.points.end(), [&](const auto& q) { return q.x == p.x && q.y == p.y && q.level == p.level; });
+        };
+        const auto roomA = sameCorner(*a), roomB = sameCorner(*b);
+        if (roomA != rooms.points.end() && roomB != rooms.points.end()) {
+            const auto on = std::find_if(rooms.walls.begin(), rooms.walls.end(), [&](const auto& w) {
+                return (w.from == roomA->id && w.to == roomB->id) || (w.from == roomB->id && w.to == roomA->id);
+            });
+            const auto* covering = on != rooms.walls.end() ? entryOf(lotContent_->wallCoverings, on->id) : nullptr;
+            const auto* fence = covering != nullptr ? assets_.get()->fence(covering->type) : nullptr;
+            if (covering != nullptr && covering->type != kStageWallStyle && (fence == nullptr || !fence->halfWall)) {
+                const bool sameWay = on->from == roomA->id;
+                a = sameWay ? &*roomA : &*roomB;
+                b = sameWay ? &*roomB : &*roomA;
+                entry = covering;
+                patterns = &lotContent_->wallPatterns;
+            }
+        }
+    } else {
+        const auto section = std::find_if(rooms.walls.begin(), rooms.walls.end(),
+                                          [&](const auto& w) { return w.from == built.points[0] && w.to == built.points[1]; });
+        a = rooms.point(built.points[0]);
+        b = rooms.point(built.points[1]);
+        entry = section != rooms.walls.end() ? entryOf(lotContent_->wallCoverings, section->id) : nullptr;
+        if (entry == nullptr || a == nullptr || b == nullptr) {
+            return std::nullopt;
+        }
     }
-    const auto entry = std::find_if(lotContent_->wallCoverings.begin(), lotContent_->wallCoverings.end(),
-                                    [&](const auto& e) { return e.wall == static_cast<std::uint32_t>(section->id); });
-    if (entry == lotContent_->wallCoverings.end()) {
-        return std::nullopt;
-    }
-    // As the eyedropper finds it: the wall graph's x and y are the route's y and x, and a point nearer
-    // the wall's middle than its faces is on the wall's top, which has no side.
-    const std::array<float, 3> point{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
+    // The wall graph's x and y are the route's y and x. A side's face is half the wall's thickness from
+    // its middle, and a point nearer is on the wall's top, which has no side.
     const auto at = lotLife_->routePoint(point);
     const float dx = b->x - a->x, dy = b->y - a->y, length = std::sqrt(dx * dx + dy * dy);
     const float cross = dx * (at[0] - a->y) - dy * (at[1] - a->x);
@@ -121,8 +180,10 @@ std::optional<ts2::sim::WallPiece> Game::wallFaceAt(const std::array<float, 3>& 
     if (length <= 0 || std::abs(cross) / length < built.halfThickness * kOnFace) {
         return std::nullopt;
     }
-    // The side painted is the one on the right of from and to, where the point is.
-    return cross < 0 ? ts2::sim::WallPiece{*a, *b, entry->type} : ts2::sim::WallPiece{*b, *a, entry->type};
+    const bool left = cross < 0;
+    const auto pattern = patterns->find(left ? entry->left : entry->right);
+    return WallSide{left ? ts2::sim::WallPiece{*a, *b, entry->type} : ts2::sim::WallPiece{*b, *a, entry->type},
+                    pattern != patterns->end() ? pattern->second.name : std::string()};
 }
 
 void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
@@ -156,9 +217,18 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
                 pieces.push_back({*from, *to, e.type});
             }
         }
-        paintOutline_.emplace(pieces);
+        std::vector<ts2::sim::WallPiece> sides;
+        if (lotContent_->stageWalls) {
+            for (const auto& w : lotContent_->stageWalls->walls) {
+                const auto* from = lotContent_->stageWalls->point(w.from);
+                const auto* to = lotContent_->stageWalls->point(w.to);
+                if (from != nullptr && to != nullptr) {
+                    sides.push_back({*from, *to, kStageWallStyle});
+                }
+            }
+        }
+        paintOutline_ = PaintOutlines{ts2::sim::WallOutline(pieces), ts2::sim::WallOutline(sides)};
     }
-    // The side of the wall face under the mouse. Stage sides are not done yet.
     std::optional<ts2::sim::WallPiece> picked;
     if (ray && !freeCam_) {
         picked = wallFaceAt(*ray);
@@ -168,7 +238,7 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
     }
     const bool remove = ts2::platform::ctrlHeld();
     const bool room = ts2::platform::keyHeld(ts2::platform::Key::Shift);
-    const std::string side = picked ? std::format("{} {} {} {} {} {}", picked->from.x, picked->from.y, picked->from.level, picked->to.x, picked->to.y,
+    const std::string side = picked ? std::format("{} {} {} {} {} {} {}", picked->type, picked->from.x, picked->from.y, picked->from.level, picked->to.x, picked->to.y,
                                                   picked->to.level)
                                     : std::string();
     const std::string mode = std::format("{} {} {}", remove, room, choice->pattern);
@@ -183,7 +253,7 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
         if (!paintHeld_ || modeChanged) {
             changed = !paintPlan_.empty();
             for (auto it = paintPlan_.rbegin(); it != paintPlan_.rend(); ++it) {
-                wallManager_->setSidePattern(it->side, it->before);
+                paintSide(*it, it->before);
             }
             paintPlan_.clear();
             paintPlanCost_ = 0;
@@ -201,10 +271,10 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
             } else {
                 // Shift goes round the room from the side both ways, as far as the sides have the covering
                 // the side had.
-                const auto around = paintOutline_->around(*picked);
-                const std::string was = wallManager_->sidePattern(segmentOf(*picked)).value_or(std::string());
+                const auto around = (picked->type == kStageWallStyle ? paintOutline_->platforms : paintOutline_->walls).around(*picked);
+                const std::string was = sidePatternOf(*picked).value_or(std::string());
                 const auto sameAsWas = [&](const ts2::sim::WallPiece& p) {
-                    return sameName(wallManager_->sidePattern(segmentOf(p)).value_or(std::string()), was);
+                    return sameName(sidePatternOf(p).value_or(std::string()), was);
                 };
                 std::size_t forward = 0;
                 for (; forward < around.size() && sameAsWas(around[forward]); ++forward) {
@@ -249,7 +319,7 @@ void Game::paintButton(bool down) {
     const std::int32_t cost = paintPlanCost_;
     if (!lotLife_->canPay(cost)) {
         for (auto it = paintPlan_.rbegin(); it != paintPlan_.rend(); ++it) {
-            wallManager_->setSidePattern(it->side, it->before);
+            paintSide(*it, it->before);
         }
         paintPlan_.clear();
         paintPlanCost_ = 0;
@@ -278,7 +348,7 @@ void Game::paintButton(bool down) {
 void Game::stopPaintTool() {
     if (wallManager_ && !paintPlan_.empty()) {
         for (auto it = paintPlan_.rbegin(); it != paintPlan_.rend(); ++it) {
-            wallManager_->setSidePattern(it->side, it->before);
+            paintSide(*it, it->before);
         }
         paintPlan_.clear();
         wallsChanged();
@@ -303,11 +373,11 @@ void Game::togglePaint(std::uint32_t id, bool in) {
     const auto& done = paintsDone_[id];
     if (in) {
         for (const auto& p : done) {
-            wallManager_->setSidePattern(p.side, p.after);
+            paintSide(p, p.after);
         }
     } else {
         for (auto it = done.rbegin(); it != done.rend(); ++it) {
-            wallManager_->setSidePattern(it->side, it->before);
+            paintSide(*it, it->before);
         }
     }
     wallsChanged();
