@@ -2141,10 +2141,9 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     const RouteGrid* startGrid = container != nullptr ? routes->level(container->level - 1) : nullptr;
     std::vector<SeatStart> seatSpots;
     if (startGrid != nullptr) {
-        // Which room and height the game compares these spots with is not known yet.
         SlotGoalWorld startWorld = goalWorld;
-        startWorld.otherRoom = nullptr;
-        startWorld.uneven = nullptr;
+        startWorld.otherRoom = otherRoomThan(sim);
+        startWorld.uneven = unevenFrom(sim);
         startWorld.canStand = [startGrid, &intersects, passesObjects](int, float x, float y, std::int16_t id, GoalFit fit) {
             return canStandAt(*startGrid, x, y, static_cast<std::uint32_t>(id), intersects, fit, passesObjects);
         };
@@ -2428,8 +2427,9 @@ std::vector<SimObject*> partsOnLot(World& world, CodeSource& code, const SimObje
 } // namespace
 
 // Runs each object's Load function once the lot is loaded. An object whose type changed since the save is also
-// reset, runs Init and then its Reset function. A Sim gets the Sim reset and runs only Reset. One changed part
-// resets its whole multi-tile object, and only the changed parts run Reset. All are reset before any runs Init.
+// reset, runs Init and then its Reset function. A Sim gets the Sim reset, which also resets the objects it was
+// using, and runs only Reset. One changed part resets its whole multi-tile object, and only the changed parts
+// run Reset. All parts are reset before any runs Init, and all run Init before any runs Reset.
 // Each function runs to its end at once, within the usual step limit.
 // What another object holds comes after its holder, so a Sim reset in bed is put beside a bed that is
 // already back in place.
@@ -2486,7 +2486,7 @@ void LotSimulation::startObjects() {
             return;
         }
         if (object->isPerson()) {
-            restartSim(*object, *type);
+            resetAfterFailure(*object, *type);
             runFunction(id, kReset);
             return;
         }

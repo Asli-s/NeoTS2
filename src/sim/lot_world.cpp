@@ -52,18 +52,19 @@ bool copyInto(LazyArray<std::int16_t, N>& to, const std::vector<std::int16_t>& f
     return from.size() <= N;
 }
 
+bool startedByRoute(const std::vector<Frame>& frames, std::size_t frame) {
+    const Frame& below = frames[frame - 1];
+    const std::uint16_t opcode = below.code->instructions[below.pc].opcode;
+    return opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode ||
+           opcode == vm_detail::kTurnBodyTowardsOpcode;
+}
+
 // A Sim's saved runs (the trees started on its stack as runs of their own) and whether its running
 // interaction was a blank one, as the game loads them with the stack. The saved use count of the object
-// each run is on includes that run, so the object is let go of when the run returns.
+// each run is on includes that run, so the object is let go of when the run returns. Those of walks and
+// turns are left to restoreRouteUses.
 void restoreRuns(const xobj::PersonState& saved, SimObject& object) {
     std::vector<Frame>& frames = object.thread.frames;
-    // The trees of a walk or a turn raise no use count here. A stair's Portal tree does (see restoreStairUses).
-    const auto startedByRoute = [&](std::size_t frame) {
-        const Frame& below = frames[frame - 1];
-        const std::uint16_t opcode = below.code->instructions[below.pc].opcode;
-        return opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode ||
-               opcode == vm_detail::kTurnBodyTowardsOpcode;
-    };
     for (const auto& run : saved.runs) {
         // Only a broken save holds a negative depth. That run is left out.
         if (run.depth < 0) {
@@ -71,7 +72,7 @@ void restoreRuns(const xobj::PersonState& saved, SimObject& object) {
         }
         const auto depth = static_cast<std::size_t>(run.depth);
         object.runDepths.push_back(depth);
-        if (depth >= 2 && depth <= frames.size() && frames[depth - 1].runningOnId == run.object && !startedByRoute(depth - 1)) {
+        if (depth >= 2 && depth <= frames.size() && frames[depth - 1].runningOnId == run.object && !startedByRoute(frames, depth - 1)) {
             frames[depth - 1].inUseList = true;
         }
     }
@@ -761,10 +762,17 @@ void freeUnusedObjects(const content::Lot& lot, World& world, LotWorldReport& re
     });
 }
 
-// A Sim saved on a stair lets go of the stair's entry part when the Portal tree returns. The tree's fifth
-// parameter is that part. A count saved as 0 has nothing to give back.
-void restoreStairUses(const content::Lot& lot, World& world) {
-    constexpr std::size_t kUseCountField = 0x3E, kEntryPartParam = 4;
+// A walk's or a turn's tree lets go of the object it runs on when it returns. NeoTS2 up to 0.4.8 counted
+// only those of stairs, so a tree the saved count doesn't include has nothing to give back.
+void restoreRouteUses(const content::Lot& lot, World& world) {
+    constexpr std::size_t kUseCountField = 0x3E;
+    std::unordered_map<std::int16_t, int> given;
+    world.nextAfter(0, [&](const SimObject& o) {
+        for (const Frame& f : o.thread.frames) {
+            given[f.runningOnId] += f.inUseList ? 1 : 0;
+        }
+        return false;
+    });
     for (const content::LotObject& loaded : lot.objects) {
         const xobj::SavedObject& saved = loaded.state;
         SimObject* sim = loaded.id <= 0x7FFF ? world.find(static_cast<std::int16_t>(loaded.id)) : nullptr;
@@ -773,18 +781,16 @@ void restoreStairUses(const content::Lot& lot, World& world) {
         }
         std::vector<Frame>& frames = sim->thread.frames;
         for (const xobj::SavedRun& run : saved.person->state.runs) {
-            if (run.depth < 2 || static_cast<std::size_t>(run.depth) > frames.size() || run.object == sim->id) {
+            if (run.depth < 2 || static_cast<std::size_t>(run.depth) > frames.size()) {
                 continue;
             }
             const auto depth = static_cast<std::size_t>(run.depth);
-            const Frame& walk = frames[depth - 2];
-            const std::uint16_t opcode = walk.code->instructions[walk.pc].opcode;
-            const bool walks = opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode;
-            Frame& portal = frames[depth - 1];
-            const SimObject* part = world.find(run.object);
-            if (walks && portal.runningOnId == run.object && portal.params.size() > kEntryPartParam && portal.params[kEntryPartParam] == run.object &&
-                part != nullptr && part->data[kUseCountField] > 0) {
-                portal.inUseList = true;
+            Frame& tree = frames[depth - 1];
+            const SimObject* on = world.find(run.object);
+            if (!tree.inUseList && tree.runningOnId == run.object && startedByRoute(frames, depth - 1) && on != nullptr &&
+                on->data[kUseCountField] > given[run.object]) {
+                tree.inUseList = true;
+                ++given[run.object];
             }
         }
     }
@@ -989,7 +995,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
     emptyLeftoverSlots(world);
     slideForgottenChairs(lot, code, world);
     freeUnusedObjects(lot, world, report);
-    restoreStairUses(lot, world);
+    restoreRouteUses(lot, world);
     world.orderList(lot.objectMap.order);
     orderTiles(lot, world);
     restoreSubscriptions(lot.objectMap, world);

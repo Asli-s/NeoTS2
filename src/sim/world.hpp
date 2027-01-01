@@ -108,7 +108,8 @@ struct Frame {
     std::vector<std::int16_t> locals;
     std::int16_t stackObjectId = 0;
     // The object the frame's code runs on: the Sim itself for its own trees, an interaction's
-    // object while the Sim runs that interaction. Called trees keep their caller's.
+    // object while the Sim runs that interaction, the door, stair or other object a walk's tree is
+    // about. Called trees keep their caller's.
     std::int16_t runningOnId = 0;
     // The caller continues on its true branch when this frame returns, whatever it returns
     // (an interaction started by Idle for Input).
@@ -142,7 +143,7 @@ struct Frame {
     std::uint32_t interactionId = 0;
     // The frame is in its Sim's list of objects in use: pushing it raised the use count (object data
     // 0x3E) of the object it runs on, and taking it off lowers it. Interactions, the trees Run
-    // Functional Tree pushes and the Portal trees of stairs are.
+    // Functional Tree pushes and the trees of walks and turns are, but not a door's Portal tree.
     bool inUseList = false;
 };
 
@@ -933,8 +934,7 @@ public:
     std::vector<std::int16_t> takeNewlyKept() { return std::exchange(newlyKept_, {}); }
     // An object's use count (object data 0x3E) is how many Sims have it in their list of objects in
     // use (see Frame::inUseList): one more when such a frame goes on a Sim's stack, one less when it
-    // comes off, by returning or by a reset. Frames read from a save were counted in the saved data
-    // and are not marked.
+    // comes off, by returning or by a reset. Frames read from a save were counted in the saved data.
     void countUse(const Frame& interaction);
     void releaseUse(const Frame& frame);
     void releaseUses(const std::vector<Frame>& frames);

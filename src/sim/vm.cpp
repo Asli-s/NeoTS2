@@ -993,6 +993,7 @@ private:
     void pushCall(Execution::NamedCall& call);
     // A tree just pushed as a run of its own on a Sim's own stack, and a frame just returned there.
     void noteRunStarted();
+    void startWalkTree(std::int16_t object);
     void noteFrameReturned();
     std::size_t simStackDepth() const;
     bool followBranch(bool branch);
@@ -1090,6 +1091,20 @@ std::size_t Vm::RunState::simStackDepth() const {
 void Vm::RunState::noteRunStarted() {
     if (me_ != nullptr && me_->isPerson()) {
         me_->runDepths.push_back(simStackDepth());
+    }
+}
+
+// The tree a walk or a turn just pushed runs on `object`, which is also its stack object, and has it in
+// use until it returns. The instruction runs again after it.
+void Vm::RunState::startWalkTree(std::int16_t object) {
+    noteRunStarted();
+    Frame& tree = frames_.back();
+    tree.stackObjectId = object;
+    tree.runningOnId = object;
+    tree.callerReruns = true;
+    if (me_ != nullptr && me_->isPerson() && vm_.world_ != nullptr) {
+        tree.inUseList = true;
+        vm_.world_->countUse(tree);
     }
 }
 
@@ -1555,9 +1570,7 @@ Vm::RunState::Next Vm::RunState::walk(const bhav::Instruction& in, Frame& f) {
     if (walk.kind == Execution::WalkStep::Kind::PreRoute || walk.kind == Execution::WalkStep::Kind::PostRoute) {
         checkDepth();
         push(walk.group, std::move(walk.code), walk.instance, walk.args, me_->group);
-        noteRunStarted();
-        frames_.back().stackObjectId = me_->id;
-        frames_.back().callerReruns = true;
+        startWalkTree(me_->id);
         return Next::Continue;
     }
     if (walk.kind == Execution::WalkStep::Kind::Stair || walk.kind == Execution::WalkStep::Kind::Door ||
@@ -1565,14 +1578,13 @@ Vm::RunState::Next Vm::RunState::walk(const bhav::Instruction& in, Frame& f) {
         walk.kind == Execution::WalkStep::Kind::RouteTree) {
         checkDepth();
         push(walk.group, std::move(walk.code), walk.instance, walk.args, walk.codeOwner);
-        noteRunStarted();
-        frames_.back().stackObjectId = walk.stackObject;
-        frames_.back().callerReruns = true;
-        // A stair's Portal tree runs on the stair's entry part, which the Sim has in use until it is over.
-        if (walk.kind == Execution::WalkStep::Kind::Stair && me_ != nullptr && me_->isPerson() && vm_.world_ != nullptr) {
+        if (walk.kind == Execution::WalkStep::Kind::Door) {
+            // A door walked through is not in use, and its tree is not one of the Sim's runs.
+            frames_.back().stackObjectId = walk.stackObject;
             frames_.back().runningOnId = walk.stackObject;
-            frames_.back().inUseList = true;
-            vm_.world_->countUse(frames_.back());
+            frames_.back().callerReruns = true;
+        } else {
+            startWalkTree(walk.stackObject);
         }
         return Next::Continue;
     }
@@ -1598,9 +1610,7 @@ Vm::RunState::Next Vm::RunState::turn(const bhav::Instruction& in, Frame& f) {
         const bool pre = step.kind == Execution::TurnStep::Kind::PreRoute;
         push(step.group, std::move(step.code), step.instance,
              pre ? std::span<const std::int16_t>(kPreRouteArgs) : std::span<const std::int16_t>(kPostRouteArgs), me_->group);
-        noteRunStarted();
-        frames_.back().stackObjectId = me_->id;
-        frames_.back().callerReruns = true;
+        startWalkTree(me_->id);
         return Next::Continue;
     }
     return branch(step.result);

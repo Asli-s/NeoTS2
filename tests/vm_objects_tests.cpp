@@ -9758,6 +9758,56 @@ void objectsLeftInUseAreFreedAtLoad() {
     CHECK(world.find(1)->data[0x3E] == 0 && world.find(2)->data[0x3E] == 1 && world.find(3)->data[0x3E] == 1);
 }
 
+void loadedWalkTreesLetGoOfWhatTheyCounted() {
+    constexpr std::uint32_t kSim = 0x7FD96B54;
+    constexpr std::size_t kUses = 0x3E;
+    for (const int counted : {0, 1, 2}) {
+        MemoryCodeSource code;
+        code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+        code.addObjectType(kObjectGroup, typed(kSim, 0x10));
+        Instruction walk;
+        walk.opcode = 0x002D;
+        code.add(kObjectGroup, 0x1100, bhav({walk}));
+        code.add(kObjectGroup, 0x1300, bhav({Instruction{}}));
+        ts2::content::Lot lot;
+        ts2::objt::Entry type;
+        type.index = 40;
+        type.guid = kFridgeGuid;
+        lot.types.entries.push_back(type);
+        ts2::content::LotObject fridge;
+        fridge.id = 1;
+        fridge.type = type;
+        fridge.state.data[kUses] = static_cast<std::int16_t>(counted);
+        lot.objects.push_back(fridge);
+        for (const std::uint32_t id : {5u, 6u}) {
+            ts2::content::LotObject sim;
+            sim.id = id;
+            sim.type = ts2::objt::Entry{};
+            sim.type->guid = kSim;
+            sim.state.person.emplace();
+            sim.state.person->state.runs = {{1, 2, false}};
+            sim.state.tail.emplace();
+            for (const std::int16_t tree : {std::int16_t{0x1100}, std::int16_t{0x1300}}) {
+                ts2::xobj::StackFrame frame;
+                frame.treeId = tree;
+                frame.codeOwner = 40;
+                frame.value2 = tree == 0x1300 ? std::int16_t{1} : std::int16_t{0};
+                sim.state.tail->stack.push_back(frame);
+            }
+            lot.objects.push_back(sim);
+        }
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lot, code, world);
+        const ts2::sim::SimObject& object = *world.find(1);
+        CHECK(object.data[kUses] == counted);
+        for (const std::int16_t id : {std::int16_t{5}, std::int16_t{6}}) {
+            CHECK(world.find(id)->thread.frames.size() == 2);
+            world.releaseUses(world.find(id)->thread.frames);
+        }
+        CHECK(object.data[kUses] == 0);
+    }
+}
+
 // A saved Placeholder or TemplatePerson among the ids the object map's wait table covers is marked
 // for delete as the lot loads, as the game does. Purges keep it until a script removes it.
 void loadedPlaceholdersAreKeptUntilUnload() {
@@ -10588,6 +10638,7 @@ std::vector<Test> vmObjectTests() {
         {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
         {"missing types load as their fallback, never the debug hug", missingTypesLoadAsTheirFallback},
         {"objects left in use are freed at load", objectsLeftInUseAreFreedAtLoad},
+        {"loaded walk trees let go of what they counted", loadedWalkTreesLetGoOfWhatTheyCounted},
         {"forgotten slots are refilled at load", forgottenSlotsAreRefilledAtLoad},
         {"chairs saved without their slide are out", chairsSavedWithoutTheirSlideAreOut},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},

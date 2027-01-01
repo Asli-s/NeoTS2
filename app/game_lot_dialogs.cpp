@@ -1151,7 +1151,7 @@ void Game::updateExitLot() {
 }
 
 // A script's trip to another lot. The lot is saved only when flags 0x7900 allow, else just the
-// neighborhood. Lot 0 is the neighborhood. The trip's loading screen is not done yet.
+// neighborhood. Lot 0 is the neighborhood. Lots open without a loading screen here on purpose.
 void Game::updateTravel() {
     constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
     constexpr std::uint32_t kSavedFlags = 0x7900;

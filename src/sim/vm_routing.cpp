@@ -78,6 +78,19 @@ StairSpeeds stairSpeeds(const SimObject& sim) {
     return s;
 }
 
+// For a route that ends where I stand: whether I still have to turn, which I do when I face half a
+// compass step or more off the goal's facing.
+bool onlyTurns(const SimObject& sim, Walking& walk) {
+    const float facing = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
+    constexpr float kNearlyFacing = std::numbers::pi_v<float> / 8;
+    if (!walk.route.facing || std::abs(wrapAngle(compassHeading(*walk.route.facing) - facing)) < kNearlyFacing) {
+        return false;
+    }
+    walk.turn = Walking::Turn{facing, compassHeading(*walk.route.facing)};
+    walk.turnOnly = walk.arrived = true;
+    return true;
+}
+
 } // namespace
 
 // RayTrace. Operands:
@@ -470,17 +483,10 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     walk.fromY = fromSeat ? walk.route.points.front().second : tiles(sim.y);
     cutAtStair(walk);
     const float length = distanceLeft(walk.route.points, 1, walk.fromX, walk.fromY);
-    // Already there, the route has no trees and no walk. Half a compass step or more off the goal's facing,
-    // it only turns me, with both trees.
-    if (!(length > 0) && !walk.ahead) {
-        const float facing = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
-        constexpr float kNearlyFacing = std::numbers::pi_v<float> / 8;
-        if (!walk.route.facing || std::abs(wrapAngle(compassHeading(*walk.route.facing) - facing)) < kNearlyFacing) {
-            dropEyeAttractor(world(), attractor);
-            return WalkStep{WalkStep::Kind::Done, true};
-        }
-        walk.turn = Walking::Turn{facing, compassHeading(*walk.route.facing)};
-        walk.turnOnly = walk.arrived = true;
+    // Already there, the route has no trees and no walk. When it only turns me, it has both trees.
+    if (!(length > 0) && !walk.ahead && !onlyTurns(sim, walk)) {
+        dropEyeAttractor(world(), attractor);
+        return WalkStep{WalkStep::Kind::Done, true};
     }
     if (resumedPause) {
         walk.pause = Walking::Pause{(*resumedPause)[0], {(*resumedPause)[1], (*resumedPause)[2], (*resumedPause)[3]}};
@@ -532,7 +538,7 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
         cutAtStair(walk);
         walk.fromX = x;
         walk.fromY = y;
-        if (!(distanceLeft(walk.route.points, 1, x, y) > 0) && !walk.ahead) {
+        if (!(distanceLeft(walk.route.points, 1, x, y) > 0) && !walk.ahead && !onlyTurns(sim, walk)) {
             dropWalk(sim);
             return WalkStep{WalkStep::Kind::Done, true};
         }
@@ -620,12 +626,17 @@ Execution::WalkStep Execution::planRouteAgain(SimObject& sim, Walking& walk, Slo
     cutAtStair(walk);
     walk.fromX = tiles(sim.x);
     walk.fromY = tiles(sim.y);
-    walk.arrived = false;
+    walk.arrived = walk.turnOnly = walk.stopped = walk.stopsSoon = false;
     walk.turn.reset();
     walk.turnAfter.reset();
     if (!(distanceLeft(walk.route.points, 1, walk.fromX, walk.fromY) > 0) && !walk.ahead) {
-        dropWalk(sim);
-        return WalkStep{WalkStep::Kind::Done, true};
+        if (!onlyTurns(sim, walk)) {
+            dropWalk(sim);
+            return WalkStep{WalkStep::Kind::Done, true};
+        }
+        walk.startMs = now;
+        walk.checkedAt.reset();
+        return WalkStep{WalkStep::Kind::Wait};
     }
     return setOffAgain(sim, walk, now);
 }
@@ -680,6 +691,15 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
 // One step of the walk: interruptions, turns on the spot, the checks on the way, the look-ahead for
 // other Sims and the step itself. None once the walk has got there and the post-route tree is next.
 std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
+    // The walk fails once the stack object is gone, with no failure feedback, before anything else. A
+    // goal check or Along Route tree that removed it still has its answer heard first.
+    if (!walk.checking && !walk.alongRunning) {
+        const SimObject* goal = world().find(call.f.stackObjectId);
+        if (goal == nullptr || goal->x == kOffLot || goal->y == kOffLot) {
+            stopWalk(sim, walk, now);
+            return endRoute(sim, walk, false, 0);
+        }
+    }
     // Interrupted as I walk (see interruptPending), the walk stops soon (see interruptWalk) and the
     // route then ends interrupted, with no goal checks or look-ahead.
     if (!cutShort(walk) && interruptPending(sim)) {
@@ -1230,9 +1250,9 @@ std::optional<LocoPair> Execution::locoPair(const std::optional<WalkTurnClips>& 
 }
 
 // How far along the walk each door's Portal tree runs: where the path comes closest to the door's
-// entry point, less the distance the walk loop covers in 0.42 seconds at `loopSpeed` (tiles per
-// millisecond), and not before the walk starts.
-static void doorsAlong(Walking& walk, float loopSpeed) {
+// entry point, less what the Sim covers in 0.42 seconds at `speed` (tiles per millisecond), and not
+// before the walk starts. The speed is the walk loop's, or a single step's own.
+static void doorsAlong(Walking& walk, float speed) {
     constexpr float kDoorLeadMs = 420;
     walk.doorsAt.clear();
     walk.doorsRun = 0;
@@ -1244,7 +1264,7 @@ static void doorsAlong(Walking& walk, float loopSpeed) {
         }
         const auto& p = walk.route.points[door.at];
         along = walk.path.nearest(p.first, p.second, along);
-        walk.doorsAt.push_back(std::max(0.0f, along - kDoorLeadMs * std::max(0.0f, loopSpeed)));
+        walk.doorsAt.push_back(std::max(0.0f, along - kDoorLeadMs * std::max(0.0f, speed)));
     }
 }
 
@@ -1325,7 +1345,7 @@ void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
             const auto inPlace = set.empty() ? locoClip(stepInPlaceClip(stage)) : walkSetClip(set, kStepInPlaceCategory);
             if (auto step = planStep(input.length, move, scale ? scale(sim.id) : 1.0f, clipAt, inPlace)) {
                 walk.plan = std::move(*step);
-                doorsAlong(walk, 0);  // how far ahead a step opens a door is not known yet
+                doorsAlong(walk, walk.plan.speed.front().from);
                 return;
             }
         }
@@ -1545,7 +1565,7 @@ void Execution::stopWalk(SimObject& sim, Walking& walk, double now) {
 
 // My route is interrupted while I walk: the walk is told to stop soon (see stopSoon) and the
 // route ends once it is over. A walk that isn't moving stops where I stand. A turn on the spot
-// plays out first (what the game does with it is not known yet).
+// plays out first.
 void Execution::interruptWalk(SimObject& sim, Walking& walk, double now) {
     walk.interrupted = true;
     if (alongPlan(walk)) {
@@ -1837,10 +1857,10 @@ std::optional<Execution::TurnStep> Execution::routeTree(const SimObject& sim, st
 }
 
 // The goal check (OBJf entry 0x27) of the object my walking tree runs on, if it has one, to run on my
-// stack with that tree's stack object. It is given my route's slot as named and its goal's joint
-// (person data 0x25 and 0x26), a value not known yet (passed as 0, while the game's is an object some TVs' checks
-// look at), and the path still to walk in hundredths of a tile. That path runs to the route's goal,
-// over every stair still ahead, measured flat. `remaining` is what is left of this stretch.
+// stack with that tree's stack object, or me when that is gone. It is given my route's slot and its
+// goal's joint (person data 0x25 and 0x26), the seat it goes to (0 for a standing spot), and the path
+// still to walk in hundredths of a tile, measured flat to the route's goal over every stair ahead.
+// `remaining` is what is left of this stretch.
 std::optional<Execution::WalkStep> Execution::goalCheck(SimObject& sim, const Frame& f, float remaining) {
     const SimObject* on = world().find(f.runningOnId);
     if (on == nullptr || !sim.walking) {
@@ -1855,13 +1875,13 @@ std::optional<Execution::WalkStep> Execution::goalCheck(SimObject& sim, const Fr
     step.instance = tree->instance;
     step.code = std::move(tree->code);
     step.codeOwner = on->group;
-    step.stackObject = f.stackObjectId;
+    step.stackObject = world().find(f.stackObjectId) != nullptr ? f.stackObjectId : sim.id;
     const Walking& walk = *sim.walking;
     if (walk.ahead && !walk.route.points.empty()) {
         remaining += distanceLeft(walk.ahead->points, 0, walk.route.points.back().first, walk.route.points.back().second);
     }
     const auto hundredths = static_cast<std::int16_t>(std::clamp(remaining * 100.0f, 0.0f, 32767.0f));
-    step.args = {sim.personData[kRouteSlotPersonData], sim.personData[kRouteJointPersonData], 0, hundredths};
+    step.args = {sim.personData[kRouteSlotPersonData], sim.personData[kRouteJointPersonData], walk.route.goalObject, hundredths};
     sim.walking->checking = true;
     sim.walking->goalCheck.reset();
     return step;
