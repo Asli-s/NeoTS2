@@ -1332,6 +1332,30 @@ void aNewbornsFaceNeedsNotEveryParentMesh() {
     std::filesystem::remove_all(root);
 }
 
+void aPartsMaterialIsFoundInItsRecordsGroup() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kTxmt = 0x49596978, kCustom = 0x1C050000;
+    const auto named = [](const char* written, std::uint32_t group) { return overrideName(written, {kTxmt, group, 1, 2}); };
+    CHECK(named("hat_TXMT", sg::kScenegraphGroup) == "hat");
+    CHECK(named("hat_txmt", 0) == "hat");
+    CHECK(named("hat_txmt", kCustom) == "#0x1c050000!hat");
+    CHECK(named("#0x5f000001!hat_txmt", kCustom) == "#0x1c050000!hat");
+    CHECK(named("#0x5f000001!hat_txmt", sg::kScenegraphGroup) == "hat");
+    CHECK(named("##0x5f000001!hat_txmt", kCustom) == "##0x5f000001!hat");
+    CHECK(named("#0x7f000001!face_txmt", 0xFFFFFFFF) == "#0x7f000001!face");
+    CHECK(named("", kCustom) == "#0x1c050000!");
+
+    auto key = testres::keyOf(kTxmt, "hat_txmt");
+    key.group = kCustom;
+    const auto root = testres::gameFolder("neots2-part-material-group-test", {{key, testres::material("hat_txmt", "StandardMaterial", {})}});
+    {
+        Assets assets(root);
+        CHECK(!assets.byName(kTxmt, "hat_txmt"));
+        CHECK(assets.byName(kTxmt, overrideName("hat_txmt", key) + "_txmt").has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
 // In its work outfit a Sim with no face there keeps its everyday face, not the one the bare skin
 // outfit has, and in any other outfit it takes the bare skin outfit's.
 void aWorkOutfitKeepsTheSimsOwnFace() {
@@ -1426,8 +1450,9 @@ void petOverlaysComeInTheCoatsColour() {
         }
         auto dyed = testres::keyOf(testres::kTxmt, "dyed_txmt");
         dyed.group = 0x5F000000;
-        CHECK(ts2::scene::overrideMaterial(assets, {kMeshOverlay, kGroup, 10, 0}, dyed).has_value());
         CHECK(!ts2::scene::overrideMaterial(assets, {0xEBCF3E27, kGroup, 10, 0}, dyed).has_value());
+        CHECK(ts2::scene::overrideMaterial(assets, {kMeshOverlay, kGroup, 10, 0}, dyed).has_value());
+        CHECK(dyed.group == sg::kScenegraphGroup);
         std::string problem;
         CHECK(ts2::scene::meshOverlayCatalog(assets, {kMeshOverlay, kGroup, 10, 0}, problem).has_value());
     }
@@ -4956,6 +4981,7 @@ std::vector<Test> assetTests() {
         {"faces without their skin take a stand-in", facesWithoutTheirSkinTakeAStandIn},
         {"outfits fall back to default parts", outfitsFallBackToDefaultParts},
         {"a work outfit keeps the Sim's own face", aWorkOutfitKeepsTheSimsOwnFace},
+        {"a part's material is found in its record's group", aPartsMaterialIsFoundInItsRecordsGroup},
         {"business outfits are made and put on", businessOutfitsAreMadeAndPutOn},
         {"sims wear the last hair, top, bottom and body", simsWearTheLastHairTopBottomAndBody},
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},

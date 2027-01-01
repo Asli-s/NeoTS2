@@ -197,13 +197,13 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     const auto overrides = static_cast<std::uint32_t>(std::min<std::size_t>(number(props, "numoverrides"), props.size()));
     for (std::uint32_t k = 0; k < overrides; ++k) {
         const std::string n = "override" + std::to_string(k);
-        const auto material = partKey(assets, set, props, links, n + "resource");
+        auto material = partKey(assets, set, props, links, n + "resource");
         const auto txmt = material ? overrideMaterial(assets, set, *material) : std::nullopt;
         if (!txmt) {
             continue;
         }
         try {
-            part.overrides.push_back({resourceName(sg::parseMaterial(*txmt).name, "_txmt"), props.at(n + "subset")});
+            part.overrides.push_back({overrideName(sg::parseMaterial(*txmt).name, *material), props.at(n + "subset")});
         } catch (const std::exception& ex) {
             problems.push_back(ex.what());
         }

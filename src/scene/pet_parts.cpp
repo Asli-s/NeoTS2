@@ -120,14 +120,12 @@ void nameMaterials(Assets& assets, const sg::Link& key, const Props& p, Part& pa
     constexpr std::uint32_t kMostOverrides = 64;
     for (std::uint32_t i = 0; i < std::min(number(p, "numoverrides"), kMostOverrides); ++i) {
         const std::string name = "override" + std::to_string(i);
-        const auto txmt = recordLink(assets, key, p, (name + "resourcekeyidx").c_str(), kTxmt);
+        auto txmt = recordLink(assets, key, p, (name + "resourcekeyidx").c_str(), kTxmt);
         const auto bytes = txmt ? overrideMaterial(assets, key, *txmt) : std::nullopt;
         if (!bytes) {
             continue;
         }
-        std::string material = sg::parseMaterial(*bytes).name;
-        material = material.substr(material.find('!') + 1);
-        material.resize(material.size() - (material.ends_with("_txmt") ? 5 : 0));
+        const std::string material = overrideName(sg::parseMaterial(*bytes).name, *txmt);
         for (Group& g : part) {
             if (g.name == text(p, (name + "subset").c_str())) {
                 g.material = material;

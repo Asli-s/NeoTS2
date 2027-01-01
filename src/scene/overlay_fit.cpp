@@ -6,10 +6,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <map>
+#include <string_view>
 #include <utility>
 
 namespace ts2::scene {
@@ -167,15 +170,31 @@ std::vector<std::uint8_t> meshColours(std::span<const std::uint8_t> mesh) {
     return out;
 }
 
-std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, const scenegraph::Link& material) {
+std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, scenegraph::Link& material) {
     constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
     auto found = assets.byKey(material);
     if (found || part.type != kMeshOverlay || material.group == scenegraph::kScenegraphGroup) {
         return found;
     }
-    scenegraph::Link shared = material;
-    shared.group = scenegraph::kScenegraphGroup;
-    return assets.byKey(shared);
+    material.group = scenegraph::kScenegraphGroup;
+    return assets.byKey(material);
+}
+
+std::string overrideName(std::string written, const scenegraph::Link& key) {
+    constexpr std::string_view kEnding = "_txmt";
+    constexpr std::uint32_t kOwnFile = 0xFFFFFFFF;
+    const auto sameLetter = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+    if (written.size() >= kEnding.size() && std::equal(kEnding.rbegin(), kEnding.rend(), written.rbegin(), sameLetter)) {
+        written.resize(written.size() - kEnding.size());
+    }
+    if (written.starts_with("##") || key.group == kOwnFile) {
+        return written;
+    }
+    const std::size_t bang = written.find('!');
+    if (bang != std::string::npos && bang < written.find("##")) {
+        written.erase(0, bang + 1);
+    }
+    return key.group == 0 || key.group == scenegraph::kScenegraphGroup ? written : std::format("#0x{:08x}!{}", key.group, written);
 }
 
 std::optional<MeshOverlayCatalog> meshOverlayCatalog(Assets& assets, const scenegraph::Link& part, std::string& problem) {
@@ -260,7 +279,8 @@ std::optional<MeshOverlayCatalog> meshOverlayCatalog(Assets& assets, const scene
         const std::string stem = "override" + std::to_string(i);
         const auto subset = p.find(stem + "subset");
         const auto index = field(stem + "resourcekeyidx");
-        auto material = index ? overrideMaterial(assets, part, refs[*index]) : std::nullopt;
+        auto key = index ? refs[*index] : scenegraph::Link{};
+        auto material = index ? overrideMaterial(assets, part, key) : std::nullopt;
         if (subset == p.end() || !material) {
             return fail("material");
         }

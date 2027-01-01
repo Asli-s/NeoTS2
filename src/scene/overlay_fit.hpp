@@ -34,8 +34,15 @@ constexpr std::size_t kMaxFitVertices = 16384;
 std::vector<float> fitMeshOverlay(std::span<const float> rest, std::span<const float> maskPositions, std::span<const std::uint8_t> maskColours,
                                   std::span<const float> baseFace, std::span<const float> face);
 
-// A mesh overlay's material that isn't found is looked up once more in group 0x1C0532FA, as in the game.
-std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, const scenegraph::Link& material);
+// A mesh overlay's material that isn't found is looked up once more in group 0x1C0532FA, as in the
+// game. `material` becomes the key it was found under.
+std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, scenegraph::Link& material);
+
+// The name, without "_txmt", that the material `key` of a part's record is looked up by, from its own
+// name `written`. As in the game, the key's group goes in front as "#0x...!" in place of a group written
+// there, unless it is 0 or 0x1C0532FA. A name that starts with "##" stays as written, and so does one
+// whose key is in the Sim's own file.
+std::string overrideName(std::string written, const scenegraph::Link& key);
 
 // What a catalog mesh overlay part is drawn from, by its part's fields and reference list: its shape
 // ("shapekeyidx") with the shape's geometry node and mesh, its mask mesh ("maskshapekeyidx", empty

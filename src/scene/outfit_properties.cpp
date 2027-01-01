@@ -3,6 +3,7 @@
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
+#include "scene/overlay_fit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -115,11 +116,7 @@ std::string faceMaterial(Assets& assets, const sg::Link& set, const Properties& 
             continue;
         }
         try {
-            std::string material = sg::parseMaterial(*own).name;
-            if (material.ends_with("_txmt")) {
-                material.resize(material.size() - 5);
-            }
-            return material;
+            return overrideName(sg::parseMaterial(*own).name, *key);
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("outfits: a face part's own material that can't be read is passed over: ") + ex.what());
         }
