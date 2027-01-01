@@ -20,14 +20,15 @@ struct SDL_Window;
 
 namespace ts2::launcher {
 
-enum class Picking { Nothing, Install, SaveFolder };
+enum class Picking { Nothing, Install, SaveFolder, Attachments };
 
-// The folder the player picked in a folder dialog. SDL may answer from another thread, so the
+// The folder or files the player picked in a dialog. SDL may answer from another thread, so the
 // answer waits here until the next frame takes it.
 struct PickedFolder {
     std::mutex lock;
     Picking what = Picking::Nothing;
     std::optional<std::string> folder;  // as SDL gives it, in UTF-8
+    std::vector<std::string> attachments;
 };
 
 struct LauncherState {
@@ -59,6 +60,10 @@ struct LauncherState {
     std::array<char, 128> newFolderName{};  // what the player types for a new save folder (UTF-8)
     std::array<char, 2000> problem{};       // what the player writes about a problem (UTF-8)
     std::array<char, 200> contact{};        // and how they can be reached
+    std::vector<std::filesystem::path> attachments;  // the files that go with it
+    std::string attachmentProblem;          // why the last one couldn't be added
+    bool reporting = false;                 // the window for it is open
+    SDL_Process* report = nullptr;          // neots2 while it sends one
     std::string newFolderProblem;           // why the last one couldn't be made
     PickedFolder picked;
     std::filesystem::path screenOf;
@@ -100,6 +105,12 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
 
 // Draws the launcher's window contents for one frame and acts on its buttons.
 void drawLauncher(LauncherState& state, SDL_Window* window, const LauncherFonts& fonts);
+
+// Takes a file the player dropped on the launcher (UTF-8): a picture or text, while they report a problem.
+void dropFile(LauncherState& state, const char* file);
+
+// Notices when neots2 has sent a report, and only then forgets what the player wrote and added.
+void watchReport(LauncherState& state);
 
 // Notices when a started game has ended, and says so if it ended with an error.
 void watchGame(LauncherState& state);

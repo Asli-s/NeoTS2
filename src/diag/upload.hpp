@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +28,9 @@ std::vector<std::uint8_t> zip(const std::vector<ZipFile>& files);
 // the system and how the game was started) and its end, cut at whole lines, with a line between them
 // saying so.
 std::vector<std::uint8_t> shortenedLog(std::vector<std::uint8_t> log, std::size_t head, std::size_t tail);
+
+// Whether a file holds plain text: 8-bit without zero bytes, or little-endian UTF-16 with its byte order mark.
+bool isText(std::span<const std::uint8_t> data);
 
 // The report field for how a player can be reached, as they wrote it: "email" for an address, "user"
 // for anything else, such as a name on Reddit or Discord. Both are empty when they wrote nothing.

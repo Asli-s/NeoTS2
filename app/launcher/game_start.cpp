@@ -58,27 +58,39 @@ std::optional<std::filesystem::path> findGame(std::string& error) {
 
 } // namespace
 
-bool reportProblem(const std::string& wrote, const std::string& contact, std::string& error) {
+SDL_Process* reportProblem(const std::string& wrote, const std::string& contact, const std::vector<std::filesystem::path>& attachments,
+                           std::string& error) {
     const auto game = findGame(error);
     if (!game) {
-        return false;
+        return nullptr;
     }
     const auto gameText = exactUtf8(*game);
     if (!gameText) {
         error = "The launcher's own folder has a name the game can't be started from.";
-        return false;
+        return nullptr;
+    }
+    std::vector<std::string> files;
+    for (const auto& attachment : attachments) {
+        auto text = exactUtf8(attachment);
+        if (!text) {
+            error = "A file you added has a name the game can't be given. Rename it, or send the report without it.";
+            return nullptr;
+        }
+        files.push_back(std::move(*text));
     }
 #ifdef _WIN32
     AllowSetForegroundWindow(ASFW_ANY);  // its windows can come to the front, as the launcher can now
 #endif
-    const char* args[] = {gameText->c_str(), "--contact", contact.c_str(), "--report-problem", wrote.c_str(), nullptr};
-    SDL_Process* process = SDL_CreateProcess(args, false);
+    std::vector<const char*> args = {gameText->c_str(), "--contact", contact.c_str()};
+    for (const std::string& file : files) {
+        args.insert(args.end(), {"--attach", file.c_str()});
+    }
+    args.insert(args.end(), {"--report-problem", wrote.c_str(), nullptr});
+    SDL_Process* process = SDL_CreateProcess(args.data(), false);
     if (!process) {
         error = SDL_GetError();
-        return false;
     }
-    SDL_DestroyProcess(process);  // it goes on by itself
-    return true;
+    return process;
 }
 
 SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeighborhoods, std::uint8_t language, std::string& error) {

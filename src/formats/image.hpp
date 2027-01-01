@@ -26,6 +26,10 @@ namespace ts2::image {
 // in one segment.
 [[nodiscard]] std::vector<std::uint8_t> encodeJpegWithAlpha(const tga::Pixels& image);
 
+// The picture in a PNG, JPEG or BMP file as a new JPEG, without anything else the file held, such as
+// where a photo was taken. Empty when it can't be read.
+[[nodiscard]] std::vector<std::uint8_t> pictureAlone(std::span<const std::uint8_t> data);
+
 // The run-length coded alpha of an "ALFA" segment, without the name.
 [[nodiscard]] std::vector<std::uint8_t> packAlpha(std::span<const std::uint8_t> alpha);
 

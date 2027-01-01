@@ -152,6 +152,11 @@ std::string jsonString(std::string_view json, std::string_view key) {
     return {};
 }
 
+bool isText(std::span<const std::uint8_t> data) {
+    const bool utf16 = data.size() >= 2 && data[0] == 0xFF && data[1] == 0xFE;
+    return utf16 || std::find(data.begin(), data.end(), std::uint8_t{0}) == data.end();
+}
+
 std::pair<std::string, std::string> contactField(std::string_view contact) {
     constexpr std::string_view kBlank = " \t\r\n";
     const auto first = contact.find_first_not_of(kBlank);

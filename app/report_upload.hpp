@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 // Sending a saved crash report to BugSplat's NeoTS2 database, only when the tester picks "Send a
 // report". It is done by a fresh copy of NeoTS2 ("--send-report <folder>"), never by the program
@@ -34,9 +35,9 @@ int sendAndTell(const std::filesystem::path& folder, const std::string& version)
 // Sends what the player `wrote` about a problem with the newest log in `logs`, the run it was about,
 // and that run's crash dump when there is one. They are saved in a report folder there first. With
 // `ask`, `wrote` is what NeoTS2 noticed itself, and the player is asked what they were doing.
-// Otherwise as sendAndTell.
-int reportProblem(const std::filesystem::path& logs, const std::string& wrote, const std::string& contact, bool ask,
-                  const std::string& version);
+// The player's `attachments`, pictures and text files, go along. Otherwise as sendAndTell.
+int reportProblem(const std::filesystem::path& logs, const std::string& wrote, const std::string& contact,
+                  const std::vector<std::filesystem::path>& attachments, bool ask, const std::string& version);
 
 // Tells the player about a problem NeoTS2 can carry on from and offers to report it, once in a run.
 // `what` is what the report says of it. `logs` is the run's log folder.

@@ -1408,6 +1408,52 @@ void jpegWithAlphaWrites() {
     CHECK(ts2::image::encodeJpegWithAlpha(ts2::tga::Pixels{4, 4, {}}).empty());
 }
 
+void picturesAreSentAlone() {
+    ts2::tga::Pixels picture{40, 24, std::vector<std::uint8_t>(40 * 24 * 4, 200)};
+    auto photo = ts2::jpeg::encode(picture, 90);
+    const std::string place = "Exif GPS 52.1 4.3";
+    std::vector<std::uint8_t> details{0xFF, 0xE1, 0, static_cast<std::uint8_t>(place.size() + 2)};
+    details.insert(details.end(), place.begin(), place.end());
+    photo.insert(photo.begin() + 2, details.begin(), details.end());
+    const auto sent = ts2::image::pictureAlone(photo);
+    CHECK(std::search(sent.begin(), sent.end(), place.begin(), place.end()) == sent.end());
+    const auto back = ts2::image::decode(sent);
+    CHECK(back && back->width == 40 && back->height == 24 && std::abs(back->rgba[0] - 200) < 4);
+
+    for (std::size_t y = 0; y < 8; ++y) {
+        for (std::size_t x = 0; x < 8; ++x) {
+            std::fill_n(picture.rgba.begin() + static_cast<std::ptrdiff_t>((y * 40 + x) * 4), 3, std::uint8_t{20});
+        }
+    }
+    const auto plain = ts2::jpeg::encode(picture, 90);
+    const std::array<std::pair<bool, bool>, 9> corners{{{}, {false, false}, {true, false}, {true, true}, {false, true}, {false, false}, {true, false}, {true, true}, {false, true}}};
+    for (const bool little : {true, false}) {
+        for (std::uint8_t orientation = 1; orientation <= 8; ++orientation) {
+            std::vector<std::uint8_t> exif{0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0};
+            const std::vector<std::uint8_t> entry = little ? std::vector<std::uint8_t>{'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0}
+                                                           : std::vector<std::uint8_t>{'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0};
+            exif.insert(exif.end(), entry.begin(), entry.end());
+            exif.resize(36);
+            auto turned = plain;
+            turned.insert(turned.begin() + 2, exif.begin(), exif.end());
+            const auto seen = ts2::image::decode(ts2::image::pictureAlone(turned));
+            const bool swapped = orientation >= 5;
+            CHECK(seen && seen->width == (swapped ? 24u : 40u) && seen->height == (swapped ? 40u : 24u));
+            if (seen) {
+                const auto [right, bottom] = corners[orientation];
+                const std::size_t at = (bottom ? seen->height - 3 : 2) * std::size_t{seen->width} + (right ? seen->width - 3 : 2);
+                CHECK(seen->rgba[at * 4] < 60);
+            }
+        }
+    }
+
+    const std::string text = "not a picture at all";
+    CHECK(ts2::image::pictureAlone(std::vector<std::uint8_t>(text.begin(), text.end())).empty());
+    photo.resize(20);
+    CHECK(ts2::image::pictureAlone(photo).empty());
+    CHECK(ts2::image::pictureAlone({}).empty());
+}
+
 void jpegDecodesAsTheGame() {
     // Expected blocks come from running the game's JPEG library's own inverse DCT instructions.
     auto grey = [](int quant, const std::map<int, int>& coefficients) {
@@ -1749,5 +1795,6 @@ std::vector<Test> modelAndImageTests() {
         {"mood colour fills the background shape", moodColourFillsTheBackgroundShape},
         {"portrait is cropped for thumbnails", portraitIsCroppedForThumbnails},
         {"target pictures load in the background", targetPicturesLoadInTheBackground},
+        {"pictures are sent alone and upright", picturesAreSentAlone},
     };
 }

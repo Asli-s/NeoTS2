@@ -425,6 +425,9 @@ void reportUploadPieces() {
     CHECK(contactField(" sim@example.com\r\n") == Field("email", "sim@example.com") && contactField("\n ") == Field());
     CHECK(contactField("@simmer") == Field("user", "@simmer") && contactField("u/simmer on Reddit").first == "user");
     CHECK(contactField("a@b").first == "user" && contactField("a@b@c.com").first == "user" && contactField("a@b.").first == "user");
+    using Bytes = std::vector<std::uint8_t>;
+    CHECK(ts2::diag::isText({}) && ts2::diag::isText(Bytes{'H', 'i', 0xC3, 0xA9, '\n'}) && ts2::diag::isText(Bytes{0xFF, 0xFE, 'H', 0}));
+    CHECK(!ts2::diag::isText(Bytes{'M', 'Z', 0, 1}) && !ts2::diag::isText(Bytes{'H', 0}) && !ts2::diag::isText(Bytes{0xFE, 0xFF, 0, 'H'}));
     const std::string withFile = formBody({{"product", "NeoTS2"}}, {{"upload_file_minidump", "neots2.dmp", {'M', 0, 'D'}}}, "XYZ");
     CHECK(withFile == std::string("--XYZ\r\nContent-Disposition: form-data; name=\"product\"\r\n\r\nNeoTS2\r\n"
                                   "--XYZ\r\nContent-Disposition: form-data; name=\"upload_file_minidump\"; filename=\"neots2.dmp\"\r\n"

@@ -180,10 +180,10 @@ float removeButtonWidth() {
     return ImGui::GetStyle().ItemSpacing.x + ImGui::GetFrameHeight();
 }
 
-// A remove button on the line of a folder the player added by hand: a cross at `right`, the column's
+// A remove button on the line of a folder or file the player added by hand: a cross at `right`, the column's
 // right edge, so every one lines up. Lit when the pointer is on it. True when it was pressed.
-bool removeButton(const std::vector<fs::path>& added, const fs::path& folder, float right) {
-    if (!addedByHand(added, folder)) {
+bool removeButton(const std::vector<fs::path>& added, const fs::path& path, float right) {
+    if (!addedByHand(added, path)) {
         return false;
     }
     ImGui::SameLine();
@@ -308,13 +308,21 @@ void rememberChoices(LauncherState& state) {
     state.remembered = std::move(now);
 }
 
-// Called by SDL when the folder dialog closes, possibly on another thread.
+constexpr std::size_t kMaxAttachments = 5;
+
+// Called by SDL when a folder or file dialog closes, possibly on another thread.
 void SDLCALL folderPicked(void* userdata, const char* const* files, int) {
     auto* picked = static_cast<PickedFolder*>(userdata);
     std::lock_guard<std::mutex> guard(picked->lock);
     if (files && files[0]) {
         try {
-            picked->folder = files[0];
+            if (picked->what == Picking::Attachments) {
+                for (; *files != nullptr && picked->attachments.size() <= kMaxAttachments; ++files) {
+                    picked->attachments.emplace_back(*files);
+                }
+            } else {
+                picked->folder = files[0];
+            }
         } catch (const std::exception&) {
             picked->what = Picking::Nothing;  // out of memory: taken as no answer
         }
@@ -323,7 +331,7 @@ void SDLCALL folderPicked(void* userdata, const char* const* files, int) {
     }
 }
 
-// True while a folder dialog is open. Some systems don't block the window meanwhile, and a second
+// True while a folder or file dialog is open. Some systems don't block the window meanwhile, and a second
 // dialog would lose the first one's answer.
 bool picking(LauncherState& state) {
     std::lock_guard<std::mutex> guard(state.picked.lock);
@@ -336,12 +344,45 @@ void pickFolder(LauncherState& state, SDL_Window* window, Picking what, bool app
         std::lock_guard<std::mutex> guard(state.picked.lock);
         state.picked.what = what;
         state.picked.folder.reset();
+        state.picked.attachments.clear();
     }
-    if (app) {
+    if (what == Picking::Attachments) {
+        static constexpr SDL_DialogFileFilter kFiles{"Pictures and text files", "png;jpg;jpeg;bmp;txt"};
+        SDL_ShowOpenFileDialog(folderPicked, &state.picked, window, &kFiles, 1, nullptr, true);
+    } else if (app) {
         static constexpr SDL_DialogFileFilter kApps{"Applications", "app"};
         SDL_ShowOpenFileDialog(folderPicked, &state.picked, window, &kApps, 1, nullptr, false);
     } else {
         SDL_ShowOpenFolderDialog(folderPicked, &state.picked, window, nullptr, false);
+    }
+}
+
+void addAttachment(LauncherState& state, const std::string& file) {
+    const auto path = paths::pathFromUtf8(file);
+    const std::string extension = path ? paths::foldedName(path->extension()) : std::string();
+    if (extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".bmp" && extension != ".txt") {
+        state.attachmentProblem = "Only PNG, JPEG and BMP pictures and TXT files can be added.";
+    } else if (std::none_of(state.attachments.begin(), state.attachments.end(), [&](const fs::path& other) { return samePath(other, *path); })) {
+        if (state.attachments.size() < kMaxAttachments) {
+            state.attachments.push_back(*path);
+        } else {
+            state.attachmentProblem = "A report can have " + std::to_string(kMaxAttachments) + " files at most.";
+        }
+    }
+}
+
+void takePickedAttachments(LauncherState& state) {
+    std::vector<std::string> files;
+    {
+        std::lock_guard<std::mutex> guard(state.picked.lock);
+        if (state.picked.attachments.empty()) {
+            return;
+        }
+        files.swap(state.picked.attachments);
+        state.picked.what = Picking::Nothing;
+    }
+    for (const std::string& file : files) {
+        addAttachment(state, file);
     }
 }
 
@@ -640,9 +681,44 @@ int breakLongLines(ImGuiInputTextCallbackData* data) {
     return 0;
 }
 
+void drawAttachments(LauncherState& state, SDL_Window* window) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    ImGui::BeginDisabled(picking(state) || state.attachments.size() >= kMaxAttachments);
+    if (ImGui::Button("Add files...")) {
+        state.attachmentProblem.clear();
+        pickFolder(state, window, Picking::Attachments);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("or drop screenshots and text files here");
+    std::optional<std::size_t> removed;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y * 0.4f));
+    for (std::size_t i = 0; i < state.attachments.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(
+            fitted(paths::utf8Text(state.attachments[i].filename()), right - ImGui::GetCursorScreenPos().x - removeButtonWidth()).c_str());
+        if (removeButton(state.attachments, state.attachments[i], right)) {
+            removed = i;
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar(2);
+    if (removed) {
+        state.attachments.erase(state.attachments.begin() + static_cast<std::ptrdiff_t>(*removed));
+        state.attachmentProblem.clear();
+    }
+    if (!state.attachmentProblem.empty()) {
+        ImGui::TextWrapped("%s", state.attachmentProblem.c_str());
+    }
+}
+
 // The window where the player writes about a problem.
-void drawProblem(LauncherState& state) {
-    if (!ImGui::BeginPopupModal("Report a problem", nullptr, ImGuiWindowFlags_NoResize)) {
+void drawProblem(LauncherState& state, SDL_Window* window) {
+    state.reporting = ImGui::BeginPopupModal("Report a problem", nullptr, ImGuiWindowFlags_NoResize);
+    if (!state.reporting) {
         return;
     }
     ImGui::TextWrapped("What went wrong, and what were you doing?");
@@ -657,16 +733,18 @@ void drawProblem(LauncherState& state) {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##contact", state.contact.data(), state.contact.size());
     ImGui::Spacing();
-    ImGui::TextWrapped("This sends what you write, and the log and any crash dump from the last time you played, to the "
+    drawAttachments(state, window);
+    ImGui::Spacing();
+    ImGui::TextWrapped("This sends what you write, the files you add, and the log and any crash dump from the last time you played, to the "
                        "NeoTS2 developers through BugSplat.");
     ImGui::Spacing();
     const std::string_view wrote = state.problem.data();
+    // Files picked after the window closed would go with the next report.
+    ImGui::BeginDisabled(picking(state));
     ImGui::BeginDisabled(wrote.find_first_not_of(" \t\r\n") == std::string_view::npos);
     if (ImGui::Button("Send")) {
         state.message.clear();
-        if (reportProblem(std::string(wrote), state.contact.data(), state.message)) {
-            state.problem.fill('\0');
-        }
+        state.report = reportProblem(std::string(wrote), state.contact.data(), state.attachments, state.message);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
@@ -674,6 +752,7 @@ void drawProblem(LauncherState& state) {
     if (ImGui::Button("Cancel")) {
         ImGui::CloseCurrentPopup();
     }
+    ImGui::EndDisabled();
     ImGui::EndPopup();
 }
 
@@ -696,7 +775,7 @@ void drawReleaseNews(LauncherState& state, float top) {
     }
 }
 
-void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
+void drawPlay(LauncherState& state, SDL_Window* window, const LauncherFonts& fonts) {
     ImGui::Separator();
     const bool hasInstall = state.install >= 0 && state.installs[static_cast<std::size_t>(state.install)].check.ready();
     const bool hasSaves = hasInstall && state.saveFolder >= 0;
@@ -716,9 +795,12 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
 #if defined(_WIN32) || defined(NEOTS2_CRASHPAD)
     // On Linux and macOS, the game can only send reports in builds with the crash catcher.
     ImGui::SetCursorPosY(smallTop);
+    ImGui::BeginDisabled(state.report != nullptr);
     if (ImGui::Button("Report a problem...")) {
+        state.attachmentProblem.clear();
         ImGui::OpenPopup("Report a problem");
     }
+    ImGui::EndDisabled();
     state.playRowWidth += ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SameLine();
 #endif
@@ -786,7 +868,7 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
         ImGui::EndPopup();
     }
     centered();
-    drawProblem(state);
+    drawProblem(state, window);
     centered();
     if (ImGui::BeginPopupModal("No neighborhoods", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("This save folder has no neighborhoods. Add the ones your install ships? The other files in the folder "
@@ -1145,6 +1227,7 @@ bool drawSections(LauncherState& state, SDL_Window* window, const LauncherFonts&
 
 void drawLauncher(LauncherState& state, SDL_Window* window, const LauncherFonts& fonts) {
     takePickedFolder(state);
+    takePickedAttachments(state);
     const ImGuiStyle& style = ImGui::GetStyle();
     // The sections scroll when the window is too short for them, so the Play row below them always
     // shows. Their height is the one measured in the last frame, and the whole window's space in the
@@ -1162,10 +1245,29 @@ void drawLauncher(LauncherState& state, SDL_Window* window, const LauncherFonts&
                                  : sections->DC.IdealMaxPos.x - sections->ParentWindow->Pos.x + style.WindowPadding.x + scrollbar;
     ImGui::EndChild();
     const float footerTop = ImGui::GetCursorPosY();
-    drawPlay(state, fonts);
+    drawPlay(state, window, fonts);
     state.footerHeight = ImGui::GetCursorPosY() - footerTop - style.ItemSpacing.y;
     state.contentHeight = state.sectionsHeight + style.ItemSpacing.y + state.footerHeight;
     rememberChoices(state);
+}
+
+void dropFile(LauncherState& state, const char* file) {
+    if (state.reporting) {
+        addAttachment(state, file);
+    }
+}
+
+void watchReport(LauncherState& state) {
+    int code = 0;
+    if (!state.report || !SDL_WaitProcess(state.report, false, &code)) {
+        return;
+    }
+    SDL_DestroyProcess(state.report);
+    state.report = nullptr;
+    if (code == 0) {
+        state.problem.fill('\0');
+        state.attachments.clear();
+    }
 }
 
 void watchGame(LauncherState& state) {

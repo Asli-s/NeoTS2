@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -22,40 +24,89 @@ namespace ts2::image {
 
 namespace {
 
+// What the first segment of a JPEG with this marker and beginning holds after them. Empty when there is none.
+std::span<const std::uint8_t> jpegSegment(std::span<const std::uint8_t> data, std::uint8_t marker, std::string_view beginning) {
+    std::size_t i = 2;
+    while (i + 4 <= data.size() && data[i] == 0xFF && data[i + 1] != 0xDA) {
+        const std::size_t length = static_cast<std::size_t>(data[i + 2]) << 8 | data[i + 3];
+        if (length < 2 || i + 2 + length > data.size()) {
+            break;
+        }
+        const auto segment = data.subspan(i + 4, length - 2);
+        if (data[i + 1] == marker && segment.size() >= beginning.size() && std::equal(beginning.begin(), beginning.end(), segment.begin())) {
+            return segment.subspan(beginning.size());
+        }
+        i += 2 + length;
+    }
+    return {};
+}
+
+// How a camera says its picture is turned or mirrored: the Exif orientation, 1 (upright) to 8.
+int jpegOrientation(std::span<const std::uint8_t> data) {
+    using namespace std::string_view_literals;
+    const auto exif = jpegSegment(data, 0xE1, "Exif\0\0"sv);
+    const bool little = !exif.empty() && exif[0] == 'I';
+    const auto read = [&](std::size_t at, std::size_t size) {
+        std::size_t value = 0;
+        for (std::size_t k = 0; k < size && at + size <= exif.size(); ++k) {
+            value = value << 8 | exif[at + (little ? size - 1 - k : k)];
+        }
+        return value;
+    };
+    const std::size_t entries = read(4, 4);
+    const std::size_t count = read(entries, 2);
+    for (std::size_t k = 0; k < count && entries + 2 + (k + 1) * 12 <= exif.size(); ++k) {
+        const std::size_t entry = entries + 2 + k * 12;
+        if (read(entry, 2) == 0x0112) {
+            const std::size_t value = read(entry + 8, 2);
+            return value >= 1 && value <= 8 ? static_cast<int>(value) : 1;
+        }
+    }
+    return 1;
+}
+
+tga::Pixels upright(tga::Pixels picture, int orientation) {
+    if (orientation == 1) {
+        return picture;
+    }
+    const bool swapped = orientation >= 5;
+    const bool flipX = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
+    const bool flipY = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
+    const std::size_t w = picture.width, h = picture.height;
+    tga::Pixels out{swapped ? picture.height : picture.width, swapped ? picture.width : picture.height, std::vector<std::uint8_t>(picture.rgba.size())};
+    for (std::size_t y = 0; y < out.height; ++y) {
+        for (std::size_t x = 0; x < out.width; ++x) {
+            const std::size_t u = swapped ? y : x, v = swapped ? x : y;
+            const std::size_t from = ((flipY ? h - 1 - v : v) * w + (flipX ? w - 1 - u : u)) * 4;
+            std::copy_n(picture.rgba.begin() + static_cast<std::ptrdiff_t>(from), 4,
+                        out.rgba.begin() + static_cast<std::ptrdiff_t>((y * out.width + x) * 4));
+        }
+    }
+    return out;
+}
+
 // The alpha the game keeps beside a JPEG's picture: an APP0 segment named "ALFA" holding one byte
 // per pixel, rows from the top, run-length coded. A byte below 0x80 is followed by that many plus
 // one bytes as they are. A byte from 0x80 is followed by one byte repeated 257 minus it times.
 // Empty when there is none or it doesn't fill the picture.
 std::vector<std::uint8_t> jpegAlpha(std::span<const std::uint8_t> data, std::size_t pixels) {
-    std::size_t i = 2;
-    while (i + 4 <= data.size() && data[i] == 0xFF) {
-        const std::uint8_t marker = data[i + 1];
-        const std::size_t length = static_cast<std::size_t>(data[i + 2]) << 8 | data[i + 3];
-        if (marker == 0xDA || length < 2 || i + 2 + length > data.size()) {
-            break;
-        }
-        const auto segment = data.subspan(i + 4, length - 2);
-        if (marker == 0xE0 && segment.size() >= 4 && segment[0] == 'A' && segment[1] == 'L' && segment[2] == 'F' && segment[3] == 'A') {
-            std::vector<std::uint8_t> alpha;
-            alpha.reserve(pixels);
-            for (std::size_t k = 4; k < segment.size() && alpha.size() < pixels;) {
-                const std::uint8_t c = segment[k++];
-                if (c < 0x80) {
-                    const std::size_t n = std::min<std::size_t>(c + 1u, segment.size() - k);
-                    alpha.insert(alpha.end(), segment.begin() + static_cast<std::ptrdiff_t>(k), segment.begin() + static_cast<std::ptrdiff_t>(k + n));
-                    k += n;
-                } else if (k < segment.size()) {
-                    alpha.insert(alpha.end(), 257u - c, segment[k++]);
-                }
-            }
-            if (alpha.size() == pixels) {
-                return alpha;
-            }
-            return {};
-        }
-        i += 2 + length;
+    const auto runs = jpegSegment(data, 0xE0, "ALFA");
+    std::vector<std::uint8_t> alpha;
+    if (runs.empty()) {
+        return alpha;
     }
-    return {};
+    alpha.reserve(pixels);
+    for (std::size_t k = 0; k < runs.size() && alpha.size() < pixels;) {
+        const std::uint8_t c = runs[k++];
+        if (c < 0x80) {
+            const std::size_t n = std::min<std::size_t>(c + 1u, runs.size() - k);
+            alpha.insert(alpha.end(), runs.begin() + static_cast<std::ptrdiff_t>(k), runs.begin() + static_cast<std::ptrdiff_t>(k + n));
+            k += n;
+        } else if (k < runs.size()) {
+            alpha.insert(alpha.end(), 257u - c, runs[k++]);
+        }
+    }
+    return alpha.size() == pixels ? alpha : std::vector<std::uint8_t>();
 }
 
 // The bytes a PNG's pixels unpack to (each row with its filter byte), from its header, or 0 when
@@ -89,10 +140,16 @@ std::optional<std::array<std::uint32_t, 2>> sizeOf(std::span<const std::uint8_t>
     return std::array{static_cast<std::uint32_t>(data[12] | data[13] << 8), static_cast<std::uint32_t>(data[14] | data[15] << 8)};
 }
 
+namespace {
+
+bool isPngJpegOrBmp(std::span<const std::uint8_t> data) {
+    return data.size() >= 4 && ((data[0] == 0x89 && data[1] == 'P') || (data[0] == 0xFF && data[1] == 0xD8) || (data[0] == 'B' && data[1] == 'M'));
+}
+
+} // namespace
+
 std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint32_t maxSide, bool likeGame) {
-    const bool other = data.size() >= 4 && ((data[0] == 0x89 && data[1] == 'P') || (data[0] == 0xFF && data[1] == 0xD8) ||
-                                            (data[0] == 'B' && data[1] == 'M'));
-    if (!other) {
+    if (!isPngJpegOrBmp(data)) {
         return tga::decode(data, maxSide);
     }
     if (data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
@@ -139,6 +196,15 @@ std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint3
         }
     }
     return out;
+}
+
+std::vector<std::uint8_t> pictureAlone(std::span<const std::uint8_t> data) {
+    constexpr int kQuality = 90;
+    auto picture = isPngJpegOrBmp(data) ? decode(data, tga::kMaxSide, false) : std::nullopt;
+    if (!picture) {
+        return {};
+    }
+    return jpeg::encode(upright(std::move(*picture), data[0] == 0xFF ? jpegOrientation(data) : 1), kQuality);
 }
 
 std::vector<std::uint8_t> packAlpha(std::span<const std::uint8_t> alpha) {

@@ -7,7 +7,9 @@
 #include "diag/report.hpp"
 #include "diag/upload.hpp"
 #include "diag/user.hpp"
+#include "formats/image.hpp"
 #include "hang_watch.hpp"
+#include "paths/names.hpp"
 
 #include <SDL3/SDL_process.h>
 
@@ -128,6 +130,53 @@ Fields withContact(Fields fields, const Report& report) {
     return fields;
 }
 
+constexpr int kMaxAttachments = 5;
+constexpr std::uintmax_t kMaxPictureFile = 64ull << 20;
+
+std::string pictureName(int number) {
+    return "picture-" + std::to_string(number) + ".jpg";
+}
+
+std::string textName(int number) {
+    return "text-" + std::to_string(number) + ".txt";
+}
+
+// Text in the system's own 8-bit letters as UTF-8, so the user's name is found in it. Other text stays as it is.
+std::vector<std::uint8_t> asUtf8(std::vector<std::uint8_t> text) {
+#ifdef _WIN32
+    const char* const from = reinterpret_cast<const char*>(text.data());
+    const int size = static_cast<int>(text.size());
+    const bool utf16 = size >= 2 && text[0] == 0xFF && text[1] == 0xFE;
+    if (size == 0 || utf16 || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, from, size, nullptr, 0) > 0) {
+        return text;
+    }
+    std::wstring wide(static_cast<std::size_t>(std::max(MultiByteToWideChar(CP_ACP, 0, from, size, nullptr, 0), 0)), L'\0');
+    const int letters = static_cast<int>(wide.size());
+    MultiByteToWideChar(CP_ACP, 0, from, size, wide.data(), letters);
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(std::max(WideCharToMultiByte(CP_UTF8, 0, wide.data(), letters, nullptr, 0, nullptr, nullptr), 0)));
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), letters, reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()), nullptr, nullptr);
+    return out.empty() ? text : out;
+#else
+    return text;
+#endif
+}
+
+// A file the player added as it is sent, or nothing when it is neither a picture nor text, or too large.
+std::optional<ts2::diag::ZipFile> attachment(const fs::path& file, int number) {
+    if (ts2::paths::foldedName(file.extension()) == ".txt") {
+        auto data = readFile(file, kMaxText);
+        if (!data || !ts2::diag::isText(*data)) {
+            return std::nullopt;
+        }
+        data = asUtf8(std::move(*data));
+        ts2::diag::maskUser(*data, ts2::diag::thisUser());
+        return ts2::diag::ZipFile{textName(number), std::move(*data)};
+    }
+    const auto data = readFile(file, kMaxPictureFile);
+    auto picture = data ? ts2::image::pictureAlone(*data) : std::vector<std::uint8_t>();
+    return picture.empty() ? std::nullopt : std::optional(ts2::diag::ZipFile{pictureName(number), std::move(picture)});
+}
+
 std::optional<Report> readReport(const fs::path& folder, const std::string& fallbackVersion) {
     const ts2::diag::User user = ts2::diag::thisUser();
     Report r;
@@ -165,6 +214,15 @@ std::optional<Report> readReport(const fs::path& folder, const std::string& fall
     }
     if (auto log = readFile(folder / "neots2.log", ts2::diag::kMaxLogBytes + kMaxText)) {
         add("neots2.log", ts2::diag::shortenedLog(std::move(*log), kLogHead, kLogTail));
+    }
+    for (int i = 1; i <= kMaxAttachments; ++i) {
+        if (auto text = readFile(folder / textName(i), kMaxText)) {
+            add(textName(i).c_str(), std::move(*text));
+        }
+        // Masking the user's name could damage a picture, and pictureAlone left no text in it.
+        if (auto picture = readFile(folder / pictureName(i), kMaxPictureFile)) {
+            r.files.push_back({pictureName(i), std::move(*picture)});
+        }
     }
     return r;
 }
@@ -586,7 +644,8 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
     wrote = fittingLink(ts2::diag::withoutUser(wrote, ts2::diag::thisUser()));
     const std::string title = problem ? "Problem" : "Crash";
     const std::string files = std::string(problem ? "problem.txt" : "crash.txt") +
-                              (holdsDump(folder) ? ", neots2.log and neots2.dmp" : " and neots2.log");
+                              (holdsDump(folder) ? ", neots2.log and neots2.dmp" : " and neots2.log") +
+                              (fs::exists(folder / pictureName(1), ec) || fs::exists(folder / textName(1), ec) ? ", and the files you added," : "");
     const auto askOnGitHub = [&] {
         openLink(issuePage(title + " report", "**Description:**\n" + wrote +
                                                   "\n\n\nPlease attach " + files + " from the folder that opened.\n"));
@@ -670,7 +729,24 @@ fs::path dumpOfRun(const fs::path& logs, const std::string& log) {
 
 } // namespace
 
-int reportProblem(const fs::path& logs, const std::string& wrote, const std::string& contact, bool ask, const std::string& version) {
+int reportProblem(const fs::path& logs, const std::string& wrote, const std::string& contact, const std::vector<fs::path>& attachments, bool ask,
+                  const std::string& version) {
+    std::vector<ts2::diag::ZipFile> sendable;
+    std::string unreadable;
+    for (const fs::path& file : attachments) {
+        if (sendable.size() >= kMaxAttachments) {
+            break;
+        }
+        if (auto ready = attachment(file, static_cast<int>(sendable.size()) + 1)) {
+            sendable.push_back(std::move(*ready));
+        } else {
+            unreadable += "\n" + ts2::diag::utf8(file.filename());
+        }
+    }
+    if (!unreadable.empty() &&
+        choose("Some files can't be sent", "These are too large, or aren't pictures or text:" + unreadable, {"Send the report without them", "Don't send"}) != 0) {
+        return 1;
+    }
     Answer answer{wrote, contact};
     if (ask) {
         const auto asked = askWhatHappened({std::string(), contact});
@@ -708,6 +784,10 @@ int reportProblem(const fs::path& logs, const std::string& wrote, const std::str
             std::ofstream(folder / "neots2.dmp", std::ios::binary)
                 .write(reinterpret_cast<const char*>(dump->data()), static_cast<std::streamsize>(dump->size()));
         }
+    }
+    for (const auto& file : sendable) {
+        std::ofstream(folder / file.name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(file.data.data()), static_cast<std::streamsize>(file.data.size()));
     }
     std::ofstream(folder / "problem.txt") << ts2::diag::problemText(ts2::diag::withoutUser(answer.wrote, ts2::diag::thisUser()), version, time);
     if (!answer.contact.empty()) {

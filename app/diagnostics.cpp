@@ -263,6 +263,7 @@ void startDiagnostics(int& argc, char** argv) {
     bool dialog = true;
     bool gpuDebug = false;
     std::string crashTest, contact;
+    std::vector<std::filesystem::path> attachments;
     bool ask = false;
     // Take our options out, keeping the others in order.
     int kept = 1;
@@ -281,12 +282,14 @@ void startDiagnostics(int& argc, char** argv) {
             std::exit(crash::sendAndTell(utf8Path(argv[i + 1]), NEOTS2_VERSION));
         } else if (arg == "--contact" && i + 1 < argc) {
             contact = argv[++i];
+        } else if (arg == "--attach" && i + 1 < argc) {
+            attachments.push_back(utf8Path(argv[++i]));
         } else if (arg == "--ask") {
             ask = true;
         } else if (arg == "--report-problem" && i + 1 < argc) {
             // This copy only reports a problem the player wrote about in the launcher, or one the
             // game noticed. The options about it come first.
-            std::exit(crash::reportProblem(folder.empty() ? logFolder() : folder, argv[i + 1], contact, ask, NEOTS2_VERSION));
+            std::exit(crash::reportProblem(folder.empty() ? logFolder() : folder, argv[i + 1], contact, attachments, ask, NEOTS2_VERSION));
         } else if (arg == "--save-hang" && i + 3 < argc) {
             // This copy only saves the dump of a NeoTS2 that stopped responding (started by that one).
             const auto number = [](const char* text) { return static_cast<std::uint32_t>(std::strtoul(text, nullptr, 10)); };

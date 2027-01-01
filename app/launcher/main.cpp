@@ -429,17 +429,26 @@ int main(int, char**) {
             while (SDL_PollEvent(&event)) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
                 running = running && event.type != SDL_EVENT_QUIT;
+                if (event.type == SDL_EVENT_DROP_BEGIN) {
+                    state.attachmentProblem.clear();
+                } else if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr) {
+                    ts2::launcher::dropFile(state, event.drop.data);
+                }
                 rescale = rescale || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
             }
             if (rescale) {
                 launcher.followScale();
             }
             ts2::launcher::watchGame(state);
+            ts2::launcher::watchReport(state);
             launcher.draw();
         }
     }
 
     // A game started from here keeps running when the launcher closes.
+    if (state.report) {
+        SDL_DestroyProcess(state.report);
+    }
     if (state.game) {
         SDL_DestroyProcess(state.game);
     }
