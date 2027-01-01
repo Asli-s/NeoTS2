@@ -3449,7 +3449,7 @@ std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t
 
 // While the hand holds an object, the held object's panel takes the place of the Buy or Build
 // panel. Its Buy or Build half shows the object's picture, and its catalog name over the line telling
-// what it sells for (UI text 0x88 line 5). Not done yet: the names of objects with a name of their own.
+// what it sells for (UI text 0x88 line 5).
 void LotUi::showHeld(LotLife& life) {
     constexpr std::uint32_t kBuyHalf = 0xA, kBuildHalf = 0xB, kText = 1, kPicture = 3;
     constexpr std::uint32_t kSellLine = 0x00880005;  // string id, leakcheck: ok

@@ -846,7 +846,7 @@ else()
     add_executable(ts2index tools/ts2index/main.cpp)
     target_link_libraries(ts2index PRIVATE ts2content project_warnings)
 
-    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/hood_objects_check.cpp tools/simrun/pet_shape_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
+    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/hood_objects_check.cpp tools/simrun/pet_shape_check.cpp tools/simrun/save_fields.cpp tools/simrun/try_objects.cpp app/route_sources.cpp)
     target_link_libraries(simrun PRIVATE ts2sim ts2scene project_warnings)
 
     enable_testing()

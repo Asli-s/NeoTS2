@@ -1354,7 +1354,7 @@ Vm::RunState::Next Vm::RunState::step() {
     }
     const bhav::Instruction& in = f.code->instructions[f.pc];
     if (vm_.onStep) {
-        vm_.onStep({frames_.size() - 1, f.group, f.instance, f.pc, in, f.code->name, me_ != nullptr ? me_->id : std::int16_t{0}});
+        vm_.onStep({frames_.size() - 1, f.group, f.instance, f.pc, in, f.code->name, me_ != nullptr ? me_->id : std::int16_t{0}, f.stackObjectId});
     }
 
     if (in.opcode >= 0x0100) {

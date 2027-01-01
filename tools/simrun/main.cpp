@@ -4,6 +4,7 @@
 #include "made_household_check.hpp"
 #include "pet_shape_check.hpp"
 #include "save_fields.hpp"
+#include "try_objects.hpp"
 #include "content/build_scripts.hpp"
 #include "content/building_value.hpp"
 #include "content/cameras.hpp"
@@ -1122,8 +1123,8 @@ int typeChanges(ResourceIndex& index, const std::filesystem::path& lotPath) {
 }
 
 void printStep(const ts2::sim::StepInfo& s, const std::string& when) {
-    std::printf("%s  %*s0x%08X 0x%04X %s at %u: opcode 0x%04X\n", when.c_str(), static_cast<int>(2 * s.depth), "", s.group,
-                s.instance, s.treeName.c_str(), s.pc, s.instruction.opcode);
+    std::printf("%s  %*s0x%08X 0x%04X %s at %u: opcode 0x%04X, stack object %d\n", when.c_str(), static_cast<int>(2 * s.depth), "", s.group,
+                s.instance, s.treeName.c_str(), s.pc, s.instruction.opcode, s.stackObject);
 }
 
 // Every object's pie menu for `actor`. The steps of `traced`'s check trees are printed too.
@@ -1848,7 +1849,8 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
            std::optional<std::array<float, 3>> groundAt, bool portals, std::optional<std::array<float, 4>> groundLater,
            const std::vector<std::array<float, 5>>& goHere, std::optional<std::uint32_t> seed,
            const std::vector<std::array<float, 3>>& motives, std::optional<std::array<float, 2>> camera,
-           const std::vector<std::array<int, 4>>& queueAlso, const std::vector<std::string>& customStations) {
+           const std::vector<std::array<int, 4>>& queueAlso, const std::vector<std::string>& customStations,
+           const std::optional<TryObjects>& tried) {
     const auto primitives = editorTable(index, kPrimitiveNames);
     const auto owners = editorTable(index, kDataOwners);
     const auto genericCalls = editorTable(index, kGenericSimsCalls);
@@ -2009,6 +2011,8 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     // Where the camera is (x, y in tiles), for scripts that turn Sims towards it.
     if (camera) {
         world.setCameraPoint([camera]() -> std::optional<std::array<float, 2>> { return *camera; });
+        // Nothing blocks a ray, so Sims watch TV and talk as in the app.
+        world.setRayQuery([](const ts2::sim::RayRequest&) { return std::optional(ts2::sim::RayAnswer{}); });
     }
     // Motives set before the first tick (Sim, motive, value), to bring on what low motives do.
     for (const auto& [id, motive, value] : motives) {
@@ -2179,6 +2183,9 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
     }
 
+    if (tried) {
+        return tryObjects(sim, *tried);
+    }
     if (auto* actor = pieSim ? world.find(*pieSim) : nullptr) {
         printPieMenus(sim, *actor, pieTrace && *pieTrace == -1 ? std::optional<std::int16_t>(ground) : pieTrace);
     }
@@ -6750,7 +6757,7 @@ int main(int argc, char** argv) {
                      "  simrun <install-folder> --progress [--hood <folder>] [--json <file>]\n"
                      "  simrun <install-folder | file.package> --run <group> <instance> [args...] [--trace]\n"
                      "  simrun <install-folder | file.package> --guid <hex-guid> [...]\n"
-                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--custom-stations <name,name>] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--downloads <save folder>] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>]]\n"
+                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--custom-stations <name,name>] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--downloads <save folder>] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>] [--try-objects <file> <sim> <x> <y> <level> <ticks> <choice ticks>]]\n"
                      "  simrun <install-folder> --loco <clip>...\n"
                      "  simrun <install-folder> --wall-types <lot.package>\n"
                      "  simrun <install-folder> --wall-list <lot.package>\n"
@@ -6827,6 +6834,7 @@ int main(int argc, char** argv) {
             bool overlays = false;
             bool motion = false;
             std::optional<std::int16_t> pieSim;
+            std::optional<TryObjects> tried;
             std::optional<std::int16_t> pieTrace;
             std::optional<std::array<int, 3>> queueChoice;
             std::size_t queueTick = 0;
@@ -6858,6 +6866,10 @@ int main(int argc, char** argv) {
                     showMessages = true;
                 } else if (std::string_view(argv[i]) == "--pie" && i + 1 < argc) {
                     pieSim = static_cast<std::int16_t>(std::stoi(argv[++i]));
+                } else if (std::string_view(argv[i]) == "--try-objects" && i + 7 < argc) {
+                    const auto number = [&](int at) { return std::stoi(argv[i + at]); };
+                    tried = TryObjects{argv[i + 1], static_cast<std::int16_t>(number(2)), {number(3), number(4), number(5)}, number(6), number(7)};
+                    i += 7;
                 } else if (std::string_view(argv[i]) == "--pie-trace" && i + 1 < argc) {
                     pieTrace = static_cast<std::int16_t>(std::stoi(argv[++i]));
                 } else if (std::string_view(argv[i]) == "--custom-stations" && i + 1 < argc) {
@@ -6941,7 +6953,7 @@ int main(int argc, char** argv) {
             }
             return runLot(index, std::filesystem::path(argv[1]), std::filesystem::path(argv[3]), ticks, traceTick, traceObject, onScreen,
                           personData, overlays, motion, pieSim, pieTrace, queueChoice, queueTick, queueAgainTick, cancelTick, groundAt, portals, groundLater, goHere, seed, motives, camera, queueAlso,
-                          customStations);
+                          customStations, tried);
         }
         if (mode == "--outside" && argc >= 4) {
             return printOutside(std::filesystem::path(argv[3]));

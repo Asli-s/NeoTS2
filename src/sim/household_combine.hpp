@@ -42,7 +42,7 @@ struct JoiningClothes {
 };
 
 // Combine Households in the neighborhood's package. The Sims bring the clothes of their own files, and the
-// rest of their old wardrobe is gone, as in the game. Not done yet: its inventory tokens and family history.
+// rest of their old household's wardrobe, its inventory and its family history are gone, as in the game.
 // Returns an empty text when it worked, else why not, and the package is then not to be written.
 std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot, const JoiningClothes& clothes = {});
 

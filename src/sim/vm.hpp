@@ -161,6 +161,7 @@ struct StepInfo {
     const bhav::Instruction& instruction;
     const std::string& treeName;
     std::int16_t object;
+    std::int16_t stackObject;
 };
 
 // A line a candidate's check tree offers with Add/Change the Action String: for the pie menu in
