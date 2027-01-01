@@ -43,9 +43,6 @@ bool worksInNeoTs2(const std::string& key) {
            key == kCustomContentKey || key == GameOptionsPanel::kXRayCursor;
 }
 
-// The widest skirt the game's settings ask for is 36 tiles. A larger number in a broken file is cut
-// to this, so the skirt stays a size the neighborhood can hold.
-constexpr int kMaxSkirtMargin = 256;
 // The largest Fade Distance the game offers is 500. A larger number in a broken file is cut to
 // this, so its square still fits the 32-bit number the game keeps it in.
 constexpr unsigned long kMaxFadeDistance = 65535;
@@ -418,7 +415,7 @@ GameOptionsPanel::LotView GameOptionsPanel::lotView() const {
     }
     out.neighbors = prop("EnableLotImpostersInLot", "enableLotImpostersInLot").value_or("true") != "false";
     out.decorations = prop("EnableNeighborhoodOccupantsInLot", "enableNeighborhoodOccupantsInLot").value_or("true") != "false";
-    out.realHouses = shownImposters() == LotImposters::RealHouses && out.neighbors;
+    out.realHouses = shownImposters() == LotImposters::RealHouses;
     out.highImposters = shownImposters() == LotImposters::High;
     // Saved as the distance itself. Without one, the game starts from 50.
     for (const auto* values : {&saved_, &defaults_}) {
@@ -427,9 +424,6 @@ GameOptionsPanel::LotView GameOptionsPanel::lotView() const {
             out.fadeSquared = static_cast<float>(distance) * static_cast<float>(distance);
             break;
         }
-    }
-    if (out.realHouses) {
-        out.fadeSquared = 0;
     }
     return out;
 }

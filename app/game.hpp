@@ -253,14 +253,16 @@ private:
         ts2::scene::LotGroundLook groundLook;
         bool poolStyleSea = false, smoothLotSkirts = false;
         int defaultMargin = 9;  // globalProps.xml's lotSkirtSizeIncrease
+        app::SceneParts hoodParts;  // the neighborhood's when the lot was loaded, which come first in the lot's scene
     };
 
-    // A lot's surroundings built again at another View Distance: the neighborhood's decorations (the
-    // scene's first `decorations` instances) and the skirt, with the imposters and boundary of that area.
+    // A lot's surroundings built again at another View Distance: the neighborhood's decorations and the
+    // skirt, with the imposters of that area.
     struct SurroundingsBuilt {
         int margin = 0;  // its surroundingsKey
-        ts2::scene::Scene scene;
-        std::size_t decorations = 0;
+        ts2::scene::Scene decorations, skirt;
+        bool sharesParts = false;  // see propsToAdd
+        std::vector<ts2::scene::PaintedTerrain::ImposterPart> imposters;
     };
 
     // A neighbor's house built for lot view, with the reader of the game's files its builds use, as the
@@ -1748,6 +1750,8 @@ private:
     void startNeighborHouses();
     void applyNeighborHouses();
     void showNeighborHouses();
+    // The lots with an imposter within the View Distance that shows.
+    std::set<std::uint32_t> lotsAround() const;
     // The boxes of other lots (x0, y0, x1, y1 in the world) a neighbor's house leaves its ground out of.
     std::vector<std::array<float, 4>> tilesTakenFrom(const ts2::scene::LotFootprint& house) const;
     void buildNextNeighborHouse();
@@ -1793,6 +1797,11 @@ private:
     // The options panels and the boolProp cheat set the same properties, and the last change counts.
     bool sharedOption(std::string_view property, bool chosen);
     std::map<std::string, bool, std::less<>> panelChoices_;
+    int sharedNumber(std::string_view property, int chosen, int least, int most);
+    std::map<std::string, int, std::less<>> panelNumbers_;
+    // The panel's Lot View Options with what was typed for them.
+    app::GameOptionsPanel::LotView lotView(const app::GameOptionsPanel& panel);
+    std::array<std::optional<ts2::sim::CheatProperties::Value>, 3> typedLotView_;
     void applyTypedOptions();
     bool simInBackground_ = false;
     bool waitForScreen_ = false;
@@ -2642,6 +2651,7 @@ private:
         std::uint64_t interiorAddedNs = 0;
     };
     std::vector<NeighborHouse> neighborHouses_;
+    std::set<std::uint32_t> housesShown_;  // by lot id: those within the View Distance, with Real Houses on
     std::deque<NeighborBuilt> housesWaiting_;  // built, waiting to be added
     bool houseAddedThisFrame_ = false;
     std::optional<std::array<float, 2>> houseFocus_;  // the camera's look-at point last frame, in lot coordinates
@@ -2686,7 +2696,7 @@ private:
     // Whether the neighborhood view's imposters are High: with Lot Imposters High, or with Real
     // Houses, whose real neighbors would stand out among the game's own pictures.
     bool hoodHighImposters() {
-        const auto view = hoodUi_.gameOptions().lotView();
+        const auto view = lotView(hoodUi_.gameOptions());
         return view.highImposters || view.realHouses;
     }
     // The object under the mouse, highlighted while the selected Sim could use it (0: none).

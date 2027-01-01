@@ -41,6 +41,51 @@ void lotViewLeavesOutTheNeighborhoodsOwnMarkers() {
     CHECK(seen.instances.size() == 1 && seen.instances[0].name == "plant");
 }
 
+void lotViewSharesTheNeighborhoodsParts() {
+    using namespace ts2::scene;
+    Scene hood;
+    hood.images.resize(1);
+    hood.materials.resize(2);
+    hood.materials[1].image = 0;
+    hood.materials[1].partlyUnderwater = true;
+    hood.meshes.resize(2);
+    hood.meshes[1].primitives.resize(1);
+    hood.meshes[1].primitives[0].material = 1;
+    hood.instances.resize(2);
+    hood.instances[0].mesh = hood.instances[1].mesh = 1;
+    hood.instances[1].transform.m[3] = 300;
+    Scene lot = app::lotInNeighborhood(hood, {}, {}, LotFootprint{}, SkirtArea{0, 0, 20, 20});
+    CHECK(app::partsOf(lot) == app::partsOf(hood) && lot.instances.size() == 1);
+
+    const SkirtArea wider{0, 0, 40, 40};
+    app::addProps(lot, app::propsToAdd(hood, {}, wider, true), true);
+    CHECK(app::partsOf(lot) == app::partsOf(hood));
+    CHECK(lot.instances.size() == 3 && lot.instances[2].mesh == 1 && lot.instances[2].litOutdoors);
+
+    app::addProps(lot, app::propsToAdd(hood, {}, wider, false), false);
+    CHECK(lot.meshes.size() == 4 && lot.instances.size() == 5 && lot.instances[4].mesh == 3);
+    CHECK(lot.meshes[3].primitives[0].material == 3 && lot.materials[3].image == 1 && !lot.materials[3].partlyUnderwater);
+}
+
+void lotViewMarginEndsWithTheNeighborhood() {
+    using namespace ts2::scene;
+    PaintedTerrain terrain;
+    terrain.columns = 129;
+    terrain.rows = 65;
+    terrain.tileSize = 10;
+    LotFootprint lot;
+    lot.x0 = 300;
+    lot.x1 = 330;
+    lot.y0 = 200;
+    lot.y1 = 220;
+    CHECK(app::marginWithin(terrain, lot, 36) == 36);
+    CHECK(app::marginWithin(terrain, lot, 95) == 95);
+    CHECK(app::marginWithin(terrain, lot, 96) == 95);
+    CHECK(app::marginWithin(terrain, lot, 256) == 95);
+    const auto cut = lotSkirtArea(terrain, lot, 95), whole = lotSkirtArea(terrain, lot, 256);
+    CHECK(cut.x0 == whole.x0 && cut.y0 == whole.y0 && cut.x1 == whole.x1 && cut.y1 == whole.y1);
+}
+
 void neighborhoodLightMapLooksUpNormals() {
     // A 4x4 lookup image whose pixel (x, y) is (40 * x + 10, 40 * y + 10, 200).
     ts2::scene::NeighborhoodLight light;
@@ -2700,6 +2745,8 @@ std::vector<Test> lightingTests() {
         {"neighborhood light map looks up normals", neighborhoodLightMapLooksUpNormals},
         {"large plants darken the ground under them", largePlantsDarkenTheGroundUnderThem},
         {"lot view leaves out the neighborhood's own markers", lotViewLeavesOutTheNeighborhoodsOwnMarkers},
+        {"lot view shares the neighborhood's parts", lotViewSharesTheNeighborhoodsParts},
+        {"lot view's margin ends with the neighborhood", lotViewMarginEndsWithTheNeighborhood},
         {"wall shadow groups go by name", wallShadowGroupsGoByName},
         {"wall shadows show against walls", wallShadowsShowAgainstWalls},
         {"position boxes match one vertex at a time", positionBoxesMatchOneVertexAtATime},

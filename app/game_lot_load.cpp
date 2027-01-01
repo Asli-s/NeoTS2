@@ -157,7 +157,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         return loaded;
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
-    const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
+    const app::GameOptionsPanel::LotView lotViewOptions = lotView(lotUi_.gameOptions());
     for (HouseWorker& worker : houseWorkers_) {
         if (footprint && lotViewOptions.realHouses && !worker.assets && !worker.opening.valid()) {
             worker.opening = std::async(std::launch::async, [install = install_, first = &worker == houseWorkers_.data(), light = options_.user / "NeoTS2Cache" / "Houses"] {
@@ -289,7 +289,8 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
                 source->poolStyleSea = poolStyleSea;
                 source->smoothLotSkirts = smoothLotSkirts;
                 source->defaultMargin = app::lotSkirtMargin(install);
-                built.margin = lotViewOptions.skirtMargin.value_or(source->defaultMargin);
+                source->hoodParts = app::partsOf(*hoodScene);
+                built.margin = app::marginWithin(*hoodScene->terrain, *footprint, lotViewOptions.skirtMargin.value_or(source->defaultMargin));
                 std::tie(skirt, area) = makeSkirt(*source, built.margin);
                 built.skirt = std::move(source);
             }
@@ -469,6 +470,7 @@ void Game::takeSurroundings(const LotBuilt& built) {
         first.decorations = built.decorations;
         if (lot_.terrain) {
             first.imposters = lot_.terrain->imposters;
+            first.seaHazesGround = lot_.terrain->seaHazesGround;
         }
     }
 }
@@ -631,6 +633,7 @@ void Game::leaveLot() {
         worker = {};
     }
     neighborHouses_.clear();
+    housesShown_.clear();
     streetShadow_ = -1;
     renderer_.setStreetShadow(-1, {});
     sharedImages_.clear();

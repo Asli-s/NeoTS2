@@ -4,11 +4,13 @@
 #include "diag/log.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace app {
 
@@ -16,6 +18,8 @@ namespace {
 
 constexpr std::string_view kReflections = "reflectionWithExtraViewer", kWaterReflections = "nhoodWaterReflection";
 constexpr std::string_view kWaitForScreen = "deviceVsynch", kSimInBackground = "simInBackground";
+constexpr std::string_view kLandAround = "lotSkirtSizeIncrease", kLotImposters = "enableLotImpostersInLot",
+                           kHoodObjects = "enableNeighborhoodOccupantsInLot";
 
 } // namespace
 
@@ -28,12 +32,44 @@ bool Game::sharedOption(std::string_view property, bool chosen) {
     return cheats_.get(property);
 }
 
+int Game::sharedNumber(std::string_view property, int chosen, int least, int most) {
+    const auto [known, first] = panelNumbers_.try_emplace(std::string(property), chosen);
+    if (first ? !cheats_.isSet(property) : known->second != chosen) {
+        known->second = chosen;
+        cheats_.setValue(property, static_cast<std::uint32_t>(std::max(chosen, 0)));
+    }
+    const auto value = cheats_.value(property);
+    const double number = value ? std::visit([](auto v) { return static_cast<double>(v); }, *value) : chosen;
+    return std::isfinite(number) ? static_cast<int>(std::clamp<double>(number, least, most)) : chosen;
+}
+
+GameOptionsPanel::LotView Game::lotView(const GameOptionsPanel& panel) {
+    auto view = panel.lotView();
+    if (view.skirtMargin) {
+        view.skirtMargin = sharedNumber(kLandAround, *view.skirtMargin, 1, GameOptionsPanel::kMaxSkirtMargin);
+    }
+    view.neighbors = sharedOption(kLotImposters, view.neighbors);
+    view.decorations = sharedOption(kHoodObjects, view.decorations);
+    view.realHouses = view.realHouses && view.neighbors;
+    if (view.realHouses) {
+        view.fadeSquared = 0;
+    }
+    return view;
+}
+
 void Game::applyTypedOptions() {
     simInBackground_ = sharedOption(kSimInBackground, lotUi_.gameOptions().flag(std::string(kSimInBackground), false));
     renderer_.setReflections(cheats_.get(kReflections));
     renderer_.setWaterReflections(cheats_.get(kWaterReflections));
     if (cheats_.get(kWaitForScreen) != waitForScreen_) {
         applyFrameLimit();
+    }
+    const auto typed = [this] { return std::array{cheats_.value(kLandAround), cheats_.value(kLotImposters), cheats_.value(kHoodObjects)}; };
+    if (inLot_ && typed() != typedLotView_) {
+        applyLotViewOptions();
+        applyNeighborHouses();
+        renderer_.show(lotShown());
+        typedLotView_ = typed();
     }
 }
 

@@ -23,6 +23,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace {
 
@@ -644,10 +645,11 @@ std::vector<std::uint8_t> Game::lotShown(const ts2::scene::View& view) const {
         }
     }
     for (const NeighborHouse& house : neighborHouses_) {
-        if (!lotViewOptions_.realHouses || house.interior != NeighborHouse::Interior::Shown) {
+        const bool shows = housesShown_.contains(house.id);
+        if (!shows || house.interior != NeighborHouse::Interior::Shown) {
             hide(house.interiorPlace.first, house.interiorPlace.count);
         }
-        if (!lotViewOptions_.realHouses) {
+        if (!shows) {
             hide(house.first, house.count);
             continue;
         }
@@ -665,9 +667,7 @@ std::vector<std::uint8_t> Game::lotShown(const ts2::scene::View& view) const {
     if (around != surroundings_.end()) {
         for (std::size_t i = around->second.first; i < around->second.first + around->second.decorations && i < shown.size(); ++i) {
             const auto& lot = lot_.instances[i].imposterLot;
-            const bool built = lot && lotViewOptions_.realHouses &&
-                               std::any_of(neighborHouses_.begin(), neighborHouses_.end(), [&](const NeighborHouse& h) { return h.id == *lot; });
-            if (lot && (!lotViewOptions_.neighbors || built)) {
+            if (lot && (!lotViewOptions_.neighbors || housesShown_.contains(*lot))) {
                 shown[i] = 0;
             }
         }
@@ -822,7 +822,7 @@ void Game::stepImposterBaker() {
 }
 
 void Game::applyLotViewOptions() {
-    lotViewOptions_ = lotUi_.gameOptions().lotView();
+    lotViewOptions_ = lotView(lotUi_.gameOptions());
     renderer_.setImpostersShown(lotViewOptions_.neighbors);
     if (skirtSource_) {
         showMargin(lotViewOptions_.skirtMargin.value_or(skirtSource_->defaultMargin));
@@ -836,15 +836,11 @@ void Game::startNeighborHouses() {
     // No more than the renderer can leave out of the ground around the lot.
     constexpr std::size_t kMostHouses = ts2::render::kMaxNeighborGrounds;
     neighborsToBuild_.clear();
-    const auto around = surroundings_.find(margin_);
-    if (around == surroundings_.end() || !lotViewOptions_.realHouses) {
+    if (!surroundings_.contains(margin_) || !lotViewOptions_.realHouses) {
         return;
     }
     const float x = lotPlace_.m[3], y = lotPlace_.m[7];
-    std::set<std::uint32_t> ids;
-    for (const auto& part : around->second.imposters) {
-        ids.insert(part.lot);
-    }
+    const std::set<std::uint32_t> ids = lotsAround();
     for (const auto& footprint : hood_.stats.lotFootprints) {
         const bool built = std::any_of(neighborHouses_.begin(), neighborHouses_.end(), [&](const NeighborHouse& house) { return house.id == footprint.id; });
         if (ids.contains(footprint.id) && !built) {
@@ -892,17 +888,32 @@ std::vector<std::array<float, 4>> Game::tilesTakenFrom(const ts2::scene::LotFoot
     return taken;
 }
 
+std::set<std::uint32_t> Game::lotsAround() const {
+    std::set<std::uint32_t> ids;
+    if (const auto around = surroundings_.find(margin_); around != surroundings_.end()) {
+        for (const auto& part : around->second.imposters) {
+            ids.insert(part.lot);
+        }
+    }
+    return ids;
+}
+
 void Game::showNeighborHouses() {
-    std::set<std::uint32_t> leftOut;
+    const auto around = lotViewOptions_.realHouses ? lotsAround() : std::set<std::uint32_t>{};
+    std::set<std::uint32_t> shown;
     neighborGrounds_.clear();
     for (const NeighborHouse& house : neighborHouses_) {
-        if (lotViewOptions_.realHouses) {
-            leftOut.insert(house.id);
+        if (around.contains(house.id)) {
+            shown.insert(house.id);
             neighborGrounds_.push_back(house.ground);
         }
     }
-    renderer_.setImpostersLeftOut(std::move(leftOut));
+    renderer_.setImpostersLeftOut(shown);
     renderer_.setNeighborGrounds(neighborGrounds_);
+    if (shown != housesShown_) {
+        housesShown_ = std::move(shown);
+        redrawStreetShadow();
+    }
 }
 
 // The house nearest the camera whose interior is wanted and not built yet, when one is near enough.
@@ -914,7 +925,7 @@ Game::NeighborHouse* Game::interiorToBuild(const std::function<bool(std::uint32_
     float nearestDistance = kInteriorReach;
     for (NeighborHouse& house : neighborHouses_) {
         const auto state = house.interior;
-        if ((state != NeighborHouse::Interior::None && state != NeighborHouse::Interior::Freed) || building(house.id)) {
+        if ((state != NeighborHouse::Interior::None && state != NeighborHouse::Interior::Freed) || !housesShown_.contains(house.id) || building(house.id)) {
             continue;
         }
         if (const float d = distanceToBox(*houseFocus_, house.box); d < nearestDistance) {
@@ -1231,7 +1242,6 @@ void Game::addNeighborHouse(NeighborBuilt built) {
         house.box.high[c] = std::max(low[c], high[c]);
     }
     neighborHouses_.push_back(house);
-    redrawStreetShadow();
     showNeighborHouses();
     renderer_.show(lotShown());
     const std::string memory = ts2::render::videoMemoryText();
@@ -1245,7 +1255,9 @@ void Game::redrawStreetShadow() {
     }
     ts2::scene::Image picture = app::emptyStreetShadow(streetArea_);
     for (const NeighborHouse& house : neighborHouses_) {
-        app::stampStreetShadow(picture, streetArea_, house.band, house.footprint.place);
+        if (housesShown_.contains(house.id)) {
+            app::stampStreetShadow(picture, streetArea_, house.band, house.footprint.place);
+        }
     }
     lot_.images[static_cast<std::size_t>(streetShadow_)] = std::move(picture);
     renderer_.setImages(lot_, {streetShadow_});
@@ -1409,6 +1421,7 @@ void Game::showMargin(int margin) {
     if (!skirtSource_) {
         return;
     }
+    margin = app::marginWithin(*skirtSource_->hood->terrain, skirtSource_->footprint, margin);
     const int key = surroundingsKey(margin, skirtSource_->poolStyleSea);
     if (key == margin_) {
         return;
@@ -1418,10 +1431,15 @@ void Game::showMargin(int margin) {
         // One build at a time. The one that finishes looks for the margin wanted then.
         if (!surroundingsBuilding_.valid()) {
             surroundingsBuilding_ = std::async(std::launch::async, [source = skirtSource_, margin, key] {
-                auto [skirt, area] = makeSkirt(*source, margin);
+                const auto& hood = *source->hood;
                 SurroundingsBuilt out;
                 out.margin = key;
-                out.scene = app::lotInNeighborhood(*source->hood, ts2::scene::Scene{}, std::move(skirt), source->footprint, area, &out.decorations);
+                ts2::scene::SkirtArea area;
+                std::tie(out.skirt, area) = makeSkirt(*source, margin);
+                out.sharesParts = app::partsOf(hood) == source->hoodParts;
+                out.decorations = app::propsToAdd(hood, source->footprint, area, out.sharesParts);
+                out.imposters = hood.terrain->imposters;
+                app::keepImpostersAround(out.imposters, hood.terrain->imposterLift, source->footprint, app::groundOf(area, hood.terrain->tileSize));
                 return out;
             });
         }
@@ -1433,6 +1451,7 @@ void Game::showMargin(int margin) {
         lot_.terrain->seaHazesGround = built->second.seaHazesGround;
     }
     renderer_.setSurroundings(lot_);
+    applyNeighborHouses();
 }
 
 void Game::addSurroundings(SurroundingsBuilt built) {
@@ -1441,13 +1460,12 @@ void Game::addSurroundings(SurroundingsBuilt built) {
     }
     Surroundings around;
     around.first = lot_.instances.size();
-    around.count = built.scene.instances.size();
-    around.decorations = built.decorations;
-    if (built.scene.terrain) {
-        around.imposters = std::move(built.scene.terrain->imposters);
-        around.seaHazesGround = built.scene.terrain->seaHazesGround;
-    }
-    app::appendScene(lot_, std::move(built.scene), ts2::scene::Transform{});
+    around.decorations = built.decorations.instances.size();
+    around.count = around.decorations + built.skirt.instances.size();
+    around.imposters = std::move(built.imposters);
+    around.seaHazesGround = app::hasPoolStyleSea(built.skirt);
+    app::addProps(lot_, std::move(built.decorations), built.sharesParts);
+    app::appendScene(lot_, std::move(built.skirt), ts2::scene::Transform{});
     ts2::scene::lotlightmaps::linkSkirtLamps(lot_, lotPlace_);
     // Lit for the time of day the lot is lit for now, as the rest of its skirt.
     const bool day = !lotDaylight_ || ts2::content::stateTime(lotDaylight_->state()) != ts2::content::StateTime::Night;

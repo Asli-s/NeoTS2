@@ -51,12 +51,17 @@ public:
     // it (nothing for the install's default), whether the neighbors' lots and the neighborhood's
     // decorations (its plants among them) show, whether the nearest neighbors are real houses instead of
     // imposters or the imposters are drawn sharper (Lot Imposters, not in the original game and saved
-    // in neots2Props.xml), and the Fade Distance squared, 0 for no fading and with real houses.
+    // in neots2Props.xml), and the Fade Distance squared, 0 for no fading. The panel gives the Real
+    // Houses choice alone. Game::lotView works out whether they show, as they need the neighbors on, and
+    // stops the fading then.
     struct LotView {
         std::optional<int> skirtMargin;
         bool neighbors = true, decorations = true, realHouses = false, highImposters = false;
         float fadeSquared = 50.0f * 50.0f;
     };
+    // The widest skirt the game's settings ask for is 36 tiles. A larger number, typed or in a broken
+    // file, is cut to this, so the skirt stays a size the neighborhood can hold.
+    static constexpr int kMaxSkirtMargin = 256;
     LotView lotView() const;
     // A saved true or false setting, else globalProps.xml's, else `fallback`.
     bool flag(const std::string& key, bool fallback) const;

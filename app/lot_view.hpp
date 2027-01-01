@@ -21,11 +21,14 @@
 #include "platform/platform.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace app {
 
@@ -372,10 +375,127 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
     }
 }
 
+// How many of each part a scene's instances draw with.
+struct SceneParts {
+    std::size_t images = 0, materials = 0, meshes = 0, envCubes = 0;
+    bool operator==(const SceneParts&) const = default;
+};
+
+inline SceneParts partsOf(const ts2::scene::Scene& scene) {
+    return {scene.images.size(), scene.materials.size(), scene.meshes.size(), scene.envCubes.size()};
+}
+
+// A margin around a lot in tiles, cut to the widest that still adds ground.
+inline int marginWithin(const ts2::scene::PaintedTerrain& terrain, const ts2::scene::LotFootprint& where, int margin) {
+    const auto lot = ts2::scene::lotSkirtArea(terrain, where, 0);
+    const int tilesX = static_cast<int>(terrain.columns) - 1, tilesY = static_cast<int>(terrain.rows) - 1;
+    return std::min(margin, std::max({1, lot.x0, lot.y0, tilesX - lot.x1, tilesY - lot.y1}));
+}
+
+// The ground of a skirt's area in the world: x0, y0, x1, y1.
+inline std::array<float, 4> groundOf(const ts2::scene::SkirtArea& area, float tile) {
+    return {static_cast<float>(area.x0) * tile, static_cast<float>(area.y0) * tile, static_cast<float>(area.x1) * tile, static_cast<float>(area.y1) * tile};
+}
+
+// Whether an imposter is the lot's own or, for an apartment, its building's, which stands where the
+// apartment is.
+inline bool ownImposter(const ts2::scene::LotFootprint& where, std::optional<std::uint32_t> lot) {
+    return lot && (*lot == where.id || (where.building != 0 && *lot == where.building));
+}
+
+// The neighborhood's plants and decorations and other lots' imposter objects within the area, as lot
+// view shows them. They name the meshes of `hood`.
+inline std::vector<ts2::scene::Instance> propsAround(const ts2::scene::Scene& hood, const ts2::scene::LotFootprint& where,
+                                                     const ts2::scene::SkirtArea& area) {
+    using namespace ts2::scene;
+    const auto [x0, y0, x1, y1] = groundOf(area, hood.terrain ? hood.terrain->tileSize : 10.0f);
+    // They are lit as lot objects outdoors are, always in the sun: the lot's buildings shade nothing
+    // beyond the lot. The beach sea mirrors them, as the game's sea reflection draws the
+    // neighborhood's props. Other lots' imposter objects stand on their lots as their imposters do,
+    // without the neighborhood view's lift.
+    const float lift = hood.terrain ? hood.terrain->imposterLift : 0.0f;
+    std::vector<Instance> out;
+    for (const Instance& i : hood.instances) {
+        // The plumbobs over lots belong to the neighborhood view only. Other lots' live ponds stay, as
+        // their High imposters leave the ponds' water out. Their instances stand at the origin, so where
+        // they stand isn't tested.
+        const float x = i.transform.m[3], y = i.transform.m[7];
+        const bool pond = i.name == kNeighborhoodPondsName;
+        if ((!pond && (x < x0 || x > x1 || y < y0 || y > y1)) || i.name == kNeighborhoodPlumbobName || ownImposter(where, i.imposterLot) ||
+            i.name == kNeighborhoodSeaName || i.name == kNeighborhoodSeaDepthName || i.neighborhoodOnly) {
+            continue;
+        }
+        Instance& prop = out.emplace_back(i);
+        prop.litOutdoors = true;
+        prop.sunTest = SunTest::Never;
+        if (prop.imposterLot) {
+            prop.transform.m[11] -= lift;
+        } else {
+            prop.seaReflected = true;
+        }
+    }
+    return out;
+}
+
+// The game darkens its partly underwater materials below the water only in the neighborhood view.
+inline void leaveWaterDarkeningOut(std::vector<ts2::scene::Material>& materials) {
+    for (auto& m : materials) {
+        m.partlyUnderwater = false;
+    }
+}
+
+// What propsAround gives, to add to a lot already shown. Unless the lot `shares` the neighborhood's
+// parts, the scene brings its own copies of them.
+inline ts2::scene::Scene propsToAdd(const ts2::scene::Scene& hood, const ts2::scene::LotFootprint& where, const ts2::scene::SkirtArea& area,
+                                    bool shares) {
+    ts2::scene::Scene out;
+    out.instances = propsAround(hood, where, area);
+    if (!shares) {
+        out.images = hood.images;
+        out.materials = hood.materials;
+        out.meshes = hood.meshes;
+        out.envCubes = hood.envCubes;
+        leaveWaterDarkeningOut(out.materials);
+    }
+    return out;
+}
+
+inline void addProps(ts2::scene::Scene& lot, ts2::scene::Scene props, bool shares) {
+    if (shares) {
+        lot.instances.insert(lot.instances.end(), std::make_move_iterator(props.instances.begin()), std::make_move_iterator(props.instances.end()));
+    } else {
+        appendScene(lot, std::move(props), ts2::scene::Transform{});
+    }
+}
+
+// Keeps other lots' imposters within the area. In lot view the game stands them on their lots, without
+// the neighborhood view's lift.
+inline void keepImpostersAround(std::vector<ts2::scene::PaintedTerrain::ImposterPart>& imposters, float lift, const ts2::scene::LotFootprint& where,
+                                const std::array<float, 4>& ground) {
+    std::erase_if(imposters, [&](const auto& p) {
+        if (ownImposter(where, p.lot) || p.vertices.size() < 3) {
+            return true;
+        }
+        const float x = p.vertices[0], y = p.vertices[1];
+        return x < ground[0] || x > ground[2] || y < ground[1] || y > ground[3];
+    });
+    for (auto& p : imposters) {
+        for (std::size_t i = 2; i < p.vertices.size(); i += 7) {
+            p.vertices[i] -= lift;
+        }
+    }
+}
+
+// A sea drawn with the pools' caustics (not in the original game) is the skirt's only pool water.
+inline bool hasPoolStyleSea(const ts2::scene::Scene& skirt) {
+    return std::any_of(skirt.instances.begin(), skirt.instances.end(), [](const ts2::scene::Instance& i) { return i.poolWater; });
+}
+
 // A lot as the game's lot view shows it: the lot where its imposter stood and, within the skirt's area,
 // the ground around it (`skirt`, world coordinates), other lots' imposters and the neighborhood's plants,
 // but not the far-view ground, water and roads. The neighborhood's plants and decorations come first in
-// the scene, then the skirt's. `decorations` gets how many the first are, `surroundings` how many both
+// the scene, then the skirt's, so the neighborhood's images, materials, meshes and environment cubes keep
+// their numbers in it. `decorations` gets how many the first are, `surroundings` how many both
 // are, and `lotFirstImage` where the lot's own images start.
 inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::scene::Scene lot, ts2::scene::Scene skirt,
                                            const ts2::scene::LotFootprint& where, const ts2::scene::SkirtArea& area,
@@ -385,49 +505,16 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     Scene out;
     out.terrain = hood.terrain;
     out.skybox = std::move(lot.skybox);
-    const float tile = out.terrain ? out.terrain->tileSize : 10.0f;
-    const float ax0 = static_cast<float>(area.x0) * tile, ay0 = static_cast<float>(area.y0) * tile;
-    const float ax1 = static_cast<float>(area.x1) * tile, ay1 = static_cast<float>(area.y1) * tile;
-    // The neighborhood's plants within the area. The plumbobs over lots belong to the neighborhood
-    // view only.
     Scene plants = hood;
     plants.terrain.reset();
     plants.objectLighting.reset();  // the lot's lighting state lights everything in lot view
-    // The lot's own imposter objects go with its imposter, and an apartment's with its building's,
-    // whose imposter stands where the apartment is. Other lots' live ponds stay, as their High
-    // imposters leave the ponds' water out. Their instances stand at the origin, so where they stand
-    // isn't tested.
-    const auto ownImposter = [&](std::optional<std::uint32_t> lot) { return lot && (*lot == where.id || (where.building != 0 && *lot == where.building)); };
-    std::erase_if(plants.instances, [&](const Instance& i) {
-        const float x = i.transform.m[3], y = i.transform.m[7];
-        const bool pond = i.name == ts2::scene::kNeighborhoodPondsName;
-        return (!pond && (x < ax0 || x > ax1 || y < ay0 || y > ay1)) || i.name == ts2::scene::kNeighborhoodPlumbobName || ownImposter(i.imposterLot) ||
-               i.name == ts2::scene::kNeighborhoodSeaName || i.name == ts2::scene::kNeighborhoodSeaDepthName || i.neighborhoodOnly;
-    });
-    // They are lit as lot objects outdoors are, always in the sun: the lot's buildings shade nothing
-    // beyond the lot. The beach sea mirrors them, as the game's sea reflection draws the
-    // neighborhood's props. Other lots' imposter objects stand on their lots as their imposters do,
-    // without the neighborhood view's lift.
-    const float lift = hood.terrain ? hood.terrain->imposterLift : 0.0f;
-    for (auto& i : plants.instances) {
-        i.litOutdoors = true;
-        i.sunTest = SunTest::Never;
-        if (i.imposterLot) {
-            i.transform.m[11] -= lift;
-        } else {
-            i.seaReflected = true;
-        }
-    }
-    // The game darkens its partly underwater materials below the water only in the neighborhood view.
-    for (auto& m : plants.materials) {
-        m.partlyUnderwater = false;
-    }
+    plants.instances = propsAround(hood, where, area);
+    leaveWaterDarkeningOut(plants.materials);
     if (decorations != nullptr) {
         *decorations = plants.instances.size();
     }
     appendScene(out, std::move(plants), Transform{});
-    // A sea drawn with the pools' caustics (not in the original game) is the skirt's only pool water.
-    const bool poolStyleSea = std::any_of(skirt.instances.begin(), skirt.instances.end(), [](const Instance& i) { return i.poolWater; });
+    const bool poolStyleSea = hasPoolStyleSea(skirt);
     appendScene(out, std::move(skirt), Transform{});
     if (surroundings != nullptr) {
         *surroundings = out.instances.size();
@@ -442,20 +529,7 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
         // The neighborhood view's pool-style sea isn't drawn in lot view, where the skirt brings its own.
         t.poolStyleSea = false;
         t.seaHazesGround = poolStyleSea;
-        // Other lots' imposters within the area, not this lot's (nor an apartment's building's). In lot
-        // view the game stands them on their lots, without the neighborhood view's lift.
-        std::erase_if(t.imposters, [&](const PaintedTerrain::ImposterPart& p) {
-            if (ownImposter(p.lot) || p.vertices.size() < 3) {
-                return true;
-            }
-            const float x = p.vertices[0], y = p.vertices[1];
-            return x < ax0 || x > ax1 || y < ay0 || y > ay1;
-        });
-        for (auto& p : t.imposters) {
-            for (std::size_t i = 2; i < p.vertices.size(); i += 7) {
-                p.vertices[i] -= t.imposterLift;
-            }
-        }
+        keepImpostersAround(t.imposters, t.imposterLift, where, groundOf(area, t.tileSize));
         t.imposterLift = 0;
         t.hiddenTiles.assign(static_cast<std::size_t>(t.columns - 1) * (t.rows - 1), 1);
         t.roads.clear();
