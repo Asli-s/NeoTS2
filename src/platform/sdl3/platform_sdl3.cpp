@@ -718,11 +718,6 @@ std::filesystem::path prefPath(const char* application) {
     return folder;
 }
 
-std::filesystem::path documentsFolder() {
-    const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
-    return documents ? utf8Path(documents) : std::filesystem::path();
-}
-
 SystemInfo systemInfo() {
     SystemInfo info;
     info.name = SDL_GetPlatform();

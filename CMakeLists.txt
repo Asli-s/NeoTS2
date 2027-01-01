@@ -988,7 +988,7 @@ else()
         target_include_directories(ts2platform PUBLIC src)
         if(platform_name STREQUAL "sdl3")
             target_sources(ts2platform PRIVATE src/platform/sdl3/platform_sdl3.cpp src/platform/sdl3/gamepad_sdl3.cpp
-                           src/platform/sdl3/window_room.cpp)
+                           src/platform/sdl3/window_room.cpp src/platform/sdl3/documents_folder.cpp)
             target_link_libraries(ts2platform PUBLIC SDL3::SDL3 PRIVATE project_warnings)
             if(WIN32)
                 target_sources(ts2platform PRIVATE src/platform/sdl3/window_frame_win32.cpp)
@@ -1293,7 +1293,7 @@ else()
 
         add_executable(neots2-launcher WIN32 app/launcher/main.cpp app/launcher/launcher_ui.cpp app/launcher/game_start.cpp
                        app/launcher/launcher_style.cpp app/launcher/running_games.cpp app/launcher/release_check.cpp
-                       src/platform/sdl3/window_room.cpp ${launcher_font_sources})
+                       src/platform/sdl3/window_room.cpp src/platform/sdl3/documents_folder.cpp ${launcher_font_sources})
         target_include_directories(neots2-launcher PRIVATE app ${CMAKE_BINARY_DIR}/generated)
         add_dependencies(neots2-launcher neots2_version)
         target_link_libraries(neots2-launcher PRIVATE ts2paths ts2settings imgui SDL3::SDL3 project_warnings)

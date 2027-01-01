@@ -812,6 +812,15 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     }
 }
 
+fs::path eaGamesFolder() {
+#ifdef _WIN32
+    return paths::eaGamesFolder();
+#else
+    const fs::path documents = platform::documentsFolder();
+    return documents.empty() ? fs::path() : documents / "EA Games";
+#endif
+}
+
 } // namespace
 
 void findInstalls(LauncherState& state, const settings::LauncherSettings& remembered) {
@@ -819,7 +828,7 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     for (const fs::path& root : remembered.addedInstalls) {
         addInstall(state, root);
     }
-    state.eaGames = paths::eaGamesFolder();
+    state.eaGames = eaGamesFolder();
     // A NeoTS2 save folder isn't tied to one edition, so every install lists them.
     for (const fs::path& folder : paths::neoSaveFolders(state.eaGames)) {
         listSaveFolder(state, folder);
