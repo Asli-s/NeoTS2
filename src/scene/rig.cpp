@@ -96,6 +96,19 @@ int Rig::find(const std::string& name) const {
     return -1;
 }
 
+int Rig::findJoint(int number) const {
+    int root = -1;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].joint == number) {
+            return static_cast<int>(i);
+        }
+        if (nodes[i].joint == 0 && root < 0) {
+            root = static_cast<int>(i);
+        }
+    }
+    return root;
+}
+
 Rig loadRig(Assets& assets, const std::string& skeleton, bool nameLights) {
     Rig rig;
     const auto cres = assets.byName(kCres, skeleton + "_cres");
@@ -120,6 +133,7 @@ Rig loadRig(Assets& assets, const std::string& skeleton, bool nameLights) {
         if (node.kind == sg::SceneNode::Kind::Transform || node.kind == sg::SceneNode::Kind::ShapeRef ||
             (nameLights && node.kind == sg::SceneNode::Kind::LightRef)) {
             n.name = lower(node.name);
+            n.joint = node.joint >= 0 && node.joint < 0x7FFFFFFF ? static_cast<int>(node.joint) : -1;
         }
         n.parent = parent;
         n.translation = node.translation;
@@ -686,6 +700,21 @@ void posedPositions(const Primitive& p, const std::vector<Transform>& joints, st
     }
 }
 
+void followHolder(const Mesh& mesh, const std::vector<int>& nodes, const std::vector<Transform>& world, const Transform& slot,
+                  std::vector<Transform>& joints) {
+    const bool own = joints.size() == mesh.skin.size();
+    joints.resize(mesh.skin.size());
+    for (std::size_t i = 0; i < mesh.skin.size(); ++i) {
+        const auto& s = mesh.skin[i];
+        const int n = i < nodes.size() ? nodes[i] : -1;
+        if (s.holderJoint >= 0 && n >= 0 && static_cast<std::size_t>(n) < world.size()) {
+            joints[i] = world[static_cast<std::size_t>(n)] * s.inverseBind;
+        } else {
+            joints[i] = slot * (own ? joints[i] : s.placement);
+        }
+    }
+}
+
 bool addStillPrimitives(Mesh& mesh, const std::vector<Primitive>& primitives) {
     constexpr std::size_t kMostEntries = 255;  // 255 names no joint
     const std::size_t still = mesh.skin.size();
@@ -716,7 +745,7 @@ std::vector<int> skinNodes(const Mesh& mesh, const Rig& rig) {
     std::vector<int> nodes;
     nodes.reserve(mesh.skin.size());
     for (const auto& s : mesh.skin) {
-        nodes.push_back(s.joint.empty() ? -1 : rig.find(s.joint));
+        nodes.push_back(s.holderJoint >= 0 ? rig.findJoint(s.holderJoint) : s.joint.empty() ? -1 : rig.find(s.joint));
     }
     return nodes;
 }
@@ -755,6 +784,10 @@ void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& ri
         if (n < 0 || static_cast<std::size_t>(n) >= world.size() || static_cast<std::size_t>(n) >= rig.nodes.size()) {
             // A joint the rig lacks stays where the bind pose has it.
             out[i] = s.placement;
+            continue;
+        }
+        if (s.holderJoint >= 0) {
+            out[i] = world[static_cast<std::size_t>(n)] * s.inverseBind;
             continue;
         }
         const int parent = rig.nodes[static_cast<std::size_t>(n)].parent;
@@ -1270,8 +1303,23 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
         drawnAt[actor.object] = place;
         for (const auto& h : actor.held) {
             const bool known = h.node >= 0 && static_cast<std::size_t>(h.node) < world.size();
-            const Transform at = (known ? place * world[static_cast<std::size_t>(h.node)] : place) * h.offset;
-            out.places.emplace_back(h.instance, at);
+            const Transform slot = known ? world[static_cast<std::size_t>(h.node)] * h.offset : h.offset;
+            const Transform at = place * slot;
+            const int mesh = h.instance < scene.instances.size() ? scene.instances[h.instance].mesh : -1;
+            if (!h.joints.empty() && mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size()) {
+                // One with clips of its own was posed with the lot objects above.
+                const auto end = out.joints.begin() + static_cast<std::ptrdiff_t>(skinned);
+                const auto own = std::find_if(out.joints.begin(), end, [&](const auto& j) { return j.first == h.instance; });
+                const bool posedAlready = own != end;
+                auto& joints = posedAlready ? own->second : jointsFor(h.instance);
+                if (!posedAlready) {
+                    joints.clear();
+                }
+                followHolder(scene.meshes[static_cast<std::size_t>(mesh)], h.joints, world, slot, joints);
+                out.places.emplace_back(h.instance, place);
+            } else {
+                out.places.emplace_back(h.instance, at);
+            }
             for (const auto& o : scene.objectActors) {
                 if (showsInstance(o, h.instance)) {
                     drawnAt[o.object] = at;

@@ -21,8 +21,9 @@ std::optional<std::array<float, 16>> boxCamera(std::array<float, 3> low, std::ar
 // with half a unit spare on either side across. None for a model under 0.15 in every direction.
 std::optional<Picture> picture(const Mesh& mesh, int meshIndex, int facing, const std::array<float, 3>& toSun);
 
+// `joints` poses a mesh that follows its holder (see Mesh::followsHolder), which may be far from its bind pose.
 std::optional<std::array<float, 16>> liveCamera(const Mesh& mesh, const Transform& at, const std::array<float, 3>& moved, float height,
-                                                const std::array<float, 3>& toSun);
+                                                const std::array<float, 3>& toSun, const std::vector<Transform>* joints = nullptr);
 
 // The pictures and places of a scene's objects whose shadow is Sun. `toSun` is in the lot's own
 // frame, and `place` puts the lot where the scene shows it (its objects, floor heights and rooms are

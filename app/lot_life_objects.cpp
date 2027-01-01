@@ -445,7 +445,9 @@ void LotLife::shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2
     instance.shadow = objectshadow::resolved(asked, outdoors, instance.shadowFacts);
     if (asked == objectshadow::Kind::Sun || asked == objectshadow::Kind::Live) {
         if (instance.shadowMesh < 0) {
-            instance.shadowMesh = instance.mesh;
+            // One a Sim just let go of may still be drawn skinned, and only a still mesh casts a picture.
+            const auto worn = onHolders_.find(index);
+            instance.shadowMesh = worn != onHolders_.end() && worn->second.first == instance.mesh ? worn->second.second : instance.mesh;
         }
         instance.shadowFacing = static_cast<std::uint8_t>((2 - direction) & 7);
     }
@@ -954,6 +956,64 @@ void LotLife::hangInAnimated(ts2::scene::Scene& scene) {
             std::erase_if(sim.held, [&](const ts2::scene::Actor::Held& h) { return h.instance == placed.instance; });
         }
     }
+}
+
+// An object in a Sim's slot whose model has no skeleton of its own moves with the Sim's joints, as clothes
+// do, and not with the slot. Modded body parts and accessories are made so.
+void LotLife::moveWithHolders(ts2::scene::Scene& scene) {
+    const auto follows = [&](std::size_t instance) {
+        const int mesh = instance < scene.instances.size() ? scene.instances[instance].mesh : -1;
+        return mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size() && scene.meshes[static_cast<std::size_t>(mesh)].followsHolder;
+    };
+    const auto swap = [&](std::size_t instance, int mesh) {
+        scene.instances[instance].mesh = mesh;
+        objectMaterials_.showAgain(static_cast<std::int16_t>(scene.instances[instance].object));
+        changedInstances_.push_back(instance);
+    };
+    std::set<std::size_t> held;
+    for (auto& actor : scene.actors) {
+        for (auto& h : actor.held) {
+            if (!actor.rig || !follows(h.instance)) {
+                h.joints.clear();
+                continue;
+            }
+            const auto placed = std::ranges::find(scene.placedObjects, h.instance, &ts2::scene::PlacedObject::instance);
+            const auto* object = placed != scene.placedObjects.end() ? sim_->world().find(static_cast<std::int16_t>(placed->object)) : nullptr;
+            if (object == nullptr || object->data[kContainerField] != static_cast<std::int16_t>(actor.object)) {
+                h.joints.clear();
+                continue;
+            }
+            // One with clips of its own is drawn skinned already.
+            if (std::ranges::find(scene.objectActors, placed->object, &ts2::scene::Actor::object) != scene.objectActors.end()) {
+                onHolders_.erase(h.instance);
+                h.joints = ts2::scene::skinNodes(scene.meshes[static_cast<std::size_t>(scene.instances[h.instance].mesh)], *actor.rig);
+                continue;
+            }
+            const int now = scene.instances[h.instance].mesh;
+            const auto known = onHolders_.find(h.instance);
+            if (known == onHolders_.end() || known->second.first != now) {
+                const int skinned = objectMaterials_.skinnedModel(placed->model, placed->overrides, scene);
+                if (skinned < 0) {
+                    continue;
+                }
+                onHolders_.insert_or_assign(h.instance, std::pair{skinned, now});
+                swap(h.instance, skinned);
+            }
+            h.joints = ts2::scene::skinNodes(scene.meshes[static_cast<std::size_t>(scene.instances[h.instance].mesh)], *actor.rig);
+            held.insert(h.instance);
+        }
+    }
+    std::erase_if(onHolders_, [&](const auto& drawn) {
+        const auto& [instance, meshes] = drawn;
+        if (held.contains(instance)) {
+            return false;
+        }
+        const bool clips = std::ranges::find(scene.objectActors, instance, &ts2::scene::Actor::instance) != scene.objectActors.end();
+        if (!clips && instance < scene.instances.size() && scene.instances[instance].mesh == meshes.first) {
+            swap(instance, meshes.second);
+        }
+        return true;
+    });
 }
 
 bool LotLife::carriedBySim(const ts2::sim::SimObject& object) const {

@@ -509,8 +509,13 @@ inline void addLiveShadows(const ts2::scene::Scene& scene, const ts2::scene::Sce
         if (scene.roomAt(storey, inLot.m[3], inLot.m[7]) != 0) {
             continue;
         }
-        const auto moved = movedByClip(scene, pose, placed.object, at);
-        if (const auto camera = objectshadow::liveCamera(scene.meshes[static_cast<std::size_t>(mesh)], at, moved, inLot.m[11], scene.shadowLook->toSun)) {
+        const bool follows = instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size() &&
+                             scene.meshes[static_cast<std::size_t>(instance.mesh)].followsHolder;
+        const auto joints = follows ? std::ranges::find(pose.joints, placed.instance, [](const auto& j) { return j.first; }) : pose.joints.end();
+        const bool posedJoints = joints != pose.joints.end();
+        const auto moved = posedJoints ? std::array<float, 3>{} : movedByClip(scene, pose, placed.object, at);
+        const auto& cast = scene.meshes[static_cast<std::size_t>(posedJoints ? instance.mesh : mesh)];
+        if (const auto camera = objectshadow::liveCamera(cast, at, moved, inLot.m[11], scene.shadowLook->toSun, posedJoints ? &joints->second : nullptr)) {
             auto& caster = out.casters.emplace_back();
             caster.instances.push_back(placed.instance);
             caster.level = storey + scene.groundLevel;

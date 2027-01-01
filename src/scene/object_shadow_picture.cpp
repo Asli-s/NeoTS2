@@ -2,6 +2,7 @@
 
 #include "diag/log.hpp"
 #include "scene/object_lights.hpp"
+#include "scene/rig.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,16 +53,22 @@ constexpr float kFarthest = 1e6f;
 constexpr int kMaxPictures = 256;   // more models and facings than any lot shows
 constexpr int kMaxPlaces = 1024;
 
-bool restBox(const Mesh& mesh, Vec& low, Vec& high) {
+bool restBox(const Mesh& mesh, Vec& low, Vec& high, const std::vector<Transform>* joints = nullptr) {
     Vec lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
     Vec hi{-lo[0], -lo[1], -lo[2]};
     bool any = false;
+    std::vector<float> posed;
     for (const auto& p : mesh.primitives) {
         if (wallShadowOf(p.group) != 0) {
             continue;
         }
-        for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
-            const Vec v{p.positions[i], p.positions[i + 1], p.positions[i + 2]};
+        const bool poses = joints != nullptr && isSkinned(p);
+        if (poses) {
+            posedPositions(p, *joints, posed);
+        }
+        const std::vector<float>& positions = poses ? posed : p.positions;
+        for (std::size_t i = 0; i + 2 < positions.size(); i += 3) {
+            const Vec v{positions[i], positions[i + 1], positions[i + 2]};
             if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) {
                 continue;
             }
@@ -218,10 +225,24 @@ std::optional<Picture> picture(const Mesh& mesh, int meshIndex, int facing, cons
     return p;
 }
 
-std::optional<std::array<float, 16>> liveCamera(const Mesh& mesh, const Transform& at, const Vec& moved, float height, const Vec& toSun) {
+std::optional<std::array<float, 16>> liveCamera(const Mesh& mesh, const Transform& at, const Vec& moved, float height, const Vec& toSun,
+                                                const std::vector<Transform>* joints) {
     Vec lo, hi;
-    if (!restBox(mesh, lo, hi)) {
+    if (!restBox(mesh, lo, hi, joints)) {
         return std::nullopt;
+    }
+    // The camera frames a box well only near its origin, so a posed one is measured from its middle.
+    Vec from = moved;
+    if (joints != nullptr) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float middle = (lo[k] + hi[k]) / 2;
+            lo[k] -= middle;
+            hi[k] -= middle;
+            for (std::size_t row = 0; row < 3; ++row) {
+                from[row] += at.m[row * 4 + k] * middle;
+            }
+        }
+        height += from[2];
     }
     Vec low, high;
     for (std::size_t row = 0; row < 3; ++row) {
@@ -238,7 +259,7 @@ std::optional<std::array<float, 16>> liveCamera(const Mesh& mesh, const Transfor
     }
     for (std::size_t row = 0; row < 12; row += 4) {
         for (std::size_t k = 0; k < 3; ++k) {
-            (*camera)[row + 3] -= (*camera)[row + k] * (at.m[k * 4 + 3] + moved[k]);
+            (*camera)[row + 3] -= (*camera)[row + k] * (at.m[k * 4 + 3] + from[k]);
         }
     }
     const bool near = std::ranges::all_of(*camera, [](float v) { return std::abs(v) <= kFarthest; });

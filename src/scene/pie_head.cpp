@@ -184,7 +184,15 @@ bool pieHeadShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
         }
     }
     for (const auto& h : actor.held) {
-        if (h.node >= 0 && static_cast<std::size_t>(h.node) < world.size()) {
+        const bool known = h.node >= 0 && static_cast<std::size_t>(h.node) < world.size();
+        const int mesh = h.instance < scene.instances.size() ? scene.instances[h.instance].mesh : -1;
+        if (!h.joints.empty() && mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size()) {
+            followHolder(scene.meshes[static_cast<std::size_t>(mesh)], h.joints, world,
+                         known ? world[static_cast<std::size_t>(h.node)] * h.offset : h.offset,
+                         out.joints.emplace_back(h.instance, std::vector<Transform>{}).second);
+            continue;
+        }
+        if (known) {
             out.worn.emplace_back(h.instance, world[static_cast<std::size_t>(h.node)] * h.offset);
         }
     }

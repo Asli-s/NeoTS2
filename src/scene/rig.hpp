@@ -65,6 +65,7 @@ struct Rig {
         int stretchAxis = 1;
         // How much of the stretch the joint takes (1 all of it). The neck and head take a quarter.
         float stretchWeight = 1;
+        int joint = -1;  // its joint number, -1 for none
     };
     static constexpr int kStretchNone = 3, kStretchAll = 4;
     std::vector<Node> nodes;
@@ -75,6 +76,8 @@ struct Rig {
 
     // The first node with this (lowercase) name, -1 when there is none.
     int find(const std::string& name) const;
+    // The node with this joint number, or else the root joint, number 0. -1 without either.
+    int findJoint(int number) const;
 };
 
 // A skeleton's rig, from its model (e.g. "auskel"). Empty when the model is missing or unreadable.
@@ -228,6 +231,10 @@ void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& ri
 // from the mesh's own model), every joint is placed as the rig is posed.
 void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& rig, std::span<const RigAnimation* const> animations,
                   const std::vector<Transform>& world, std::vector<Transform>& out, bool ownRig = false);
+// The joint matrices of a mesh that follows its holder (see SkinJoint::holderJoint), in the holder's space.
+// `joints` comes with the mesh's own joints as posed, or empty for the bind pose, and those move with `slot`.
+void followHolder(const Mesh& mesh, const std::vector<int>& nodes, const std::vector<Transform>& world, const Transform& slot,
+                  std::vector<Transform>& joints);
 
 // False when the mesh's skin is full.
 bool addStillPrimitives(Mesh& mesh, const std::vector<Primitive>& primitives);

@@ -2058,9 +2058,9 @@ void morphData(const sg::Mesh& mesh, const sg::ElementLink& link, std::vector<Mo
 // The mesh's skin entry for a joint with this inverse bind at `placement`, added when missing. -1 when
 // the skin is full.
 int skinEntry(const std::string& joint, const Transform& inverseBind, const Transform& placement, const std::map<std::string, Transform>& rests,
-              std::vector<SkinJoint>& skin) {
+              std::vector<SkinJoint>& skin, int holderJoint = -1) {
     for (std::size_t i = 0; i < skin.size(); ++i) {
-        if (skin[i].joint == joint && skin[i].inverseBind.m == inverseBind.m && skin[i].placement.m == placement.m) {
+        if (skin[i].joint == joint && skin[i].holderJoint == holderJoint && skin[i].inverseBind.m == inverseBind.m && skin[i].placement.m == placement.m) {
             return static_cast<int>(i);
         }
     }
@@ -2068,13 +2068,30 @@ int skinEntry(const std::string& joint, const Transform& inverseBind, const Tran
         return -1;
     }
     const auto rest = rests.find(joint);
-    skin.push_back({joint, inverseBind, placement, rest != rests.end() ? std::optional(rest->second) : std::nullopt});
+    skin.push_back({joint, inverseBind, placement, rest != rests.end() ? std::optional(rest->second) : std::nullopt, holderJoint});
     return static_cast<int>(skin.size() - 1);
+}
+
+// Whether a joint of a mesh is one of what holds the model: a model without a root joint (number 0) is
+// no skeleton, and the game then takes the joints it lacks from the skeleton it hangs in.
+bool isHolderJoint(int joint, const std::map<int, std::string>& joints) {
+    return !joints.contains(0) && !joints.contains(joint);
+}
+
+bool followsHolderJoint(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints) {
+    const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
+    if (indices == nullptr || mesh.find(link, sg::kBlendWeights) == nullptr) {
+        return false;
+    }
+    return std::ranges::any_of(indices->data, [&](std::uint8_t b) {
+        return b < group.bones.size() && group.bones[b] < mesh.inverseBinds.size() && isHolderJoint(group.bones[b], joints);
+    });
 }
 
 // Gives a mesh group's vertices their joints and weights for skinning when drawn: up to four joints
 // each (three weights stored, the fourth what is left), as entries of the mesh's skin (`skin`,
-// added to as needed). Weights of joints the model doesn't name are dropped and the rest scaled up
+// added to as needed). Joints of what holds the model are entries by their number (see
+// SkinJoint::holderJoint). Weights of other joints the model doesn't name are dropped and the rest scaled up
 // to one. A vertex left without any follows no joint and goes to `placement`, where the group's
 // shape sits. Returns false (and adds nothing) when the group has no skinning data. A link that reaches
 // its positions through aliases is skinned only when its blend data holds one entry per vertex, as
@@ -2100,6 +2117,9 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
         if (j < mesh.inverseBinds.size() && name != joints.end()) {
             const auto& inverse = mesh.inverseBinds[j];
             entries[b] = skinEntry(name->second, Transform::of(inverse.translation, inverse.rotation), Transform{}, rests, skin);
+        } else if (j < mesh.inverseBinds.size() && isHolderJoint(j, joints)) {
+            const auto& inverse = mesh.inverseBinds[j];
+            entries[b] = skinEntry("", Transform::of(inverse.translation, inverse.rotation), placement, rests, skin, j);
         }
     }
     p.joints.assign(vertices * 4, 255);
@@ -2148,7 +2168,7 @@ bool skinToNode(const std::string& node, const Transform& fromNode, std::vector<
         if (skin.size() >= 255) {
             return false;
         }
-        at = skin.insert(skin.end(), SkinJoint{node, fromNode, Transform{}, std::nullopt});
+        at = skin.insert(skin.end(), SkinJoint{node, fromNode, Transform{}, std::nullopt, -1});
     }
     const std::size_t vertices = p.positions.size() / 3;
     p.joints.assign(vertices * 4, 255);
@@ -2684,6 +2704,7 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
     if (request.pose == nullptr) {
         morphData(data, link, mesh.morphs, p);
     }
+    mesh.followsHolder = mesh.followsHolder || followsHolderJoint(data, link, group, model.joints);
     // A skinned group is placed by its joints' matrices when drawn.
     bool skinnedHere = request.skinned && skinData(data, link, group, model.joints, model.rests, xf, mesh.skin, p, severalJoints);
     if (request.skinned && !skinnedHere && group.bones.empty() && !placed.node.empty()) {
@@ -2735,7 +2756,7 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
 // Adds to `mesh.pick` what the game tests the mouse against for one of a model's meshes: its joints'
 // hulls, each following its joint, or else its bounding mesh (see scenegraph::Mesh::bounds). They are
 // placed, posed or skinned as groupPrimitive does its groups. A hull of a joint the model doesn't name
-// is left out.
+// is left out, unless what holds the model may have that joint.
 void SceneBuilder::addPickMeshes(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed, const sg::Mesh& data,
                                  Mesh& mesh) {
     const Transform& xf = placed.place;
@@ -2750,14 +2771,16 @@ void SceneBuilder::addPickMeshes(const ModelRequest& request, const ModelShapes&
         bool placedHere = false;
         if (joint) {
             const auto name = model.joints.find(*joint);
-            if (name == model.joints.end() || *joint >= data.inverseBinds.size()) {
+            const bool holders = request.skinned && isHolderJoint(*joint, model.joints);
+            if ((name == model.joints.end() && !holders) || *joint >= data.inverseBinds.size()) {
                 return;
             }
             const auto& bind = data.inverseBinds[*joint];
             const Transform inverse = Transform::of(bind.translation, bind.rotation);
             Transform hullPlace = inverse.rigidInverse();
             if (request.skinned) {
-                const int entry = skinEntry(name->second, inverse, Transform{}, model.rests, mesh.skin);
+                const int entry = holders ? skinEntry("", inverse, xf, model.rests, mesh.skin, *joint)
+                                          : skinEntry(name->second, inverse, Transform{}, model.rests, mesh.skin);
                 if (entry < 0) {
                     return;
                 }

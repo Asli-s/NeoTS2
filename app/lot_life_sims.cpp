@@ -2762,8 +2762,8 @@ std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene
             continue;
         }
         const std::size_t copied = copyForPicture(scene, h.instance, {});
-        made->held.push_back({copied, h.node, h.offset});
-        if (pose_ == nullptr) {
+        made->held.push_back({copied, h.node, h.offset, h.joints});
+        if (pose_ == nullptr || !h.joints.empty()) {
             continue;
         }
         const auto posed = std::find_if(pose_->joints.begin(), pose_->joints.end(), [&](const auto& j) { return j.first == h.instance; });

@@ -1306,6 +1306,7 @@ private:
     void followClips(ts2::scene::Scene& scene);
     void animateObjects(ts2::scene::Scene& scene);
     void hangInAnimated(ts2::scene::Scene& scene);
+    void moveWithHolders(ts2::scene::Scene& scene);
     bool carriedBySim(const ts2::sim::SimObject& object) const;
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
@@ -1586,6 +1587,8 @@ private:
     std::map<std::pair<std::int16_t, std::size_t>, std::optional<ts2::scene::Transform>> partSlots_;
     std::set<std::uint32_t> unskinned_;  // objects whose model can't be drawn skinned (see animateObjects)
     std::set<std::size_t> heldNow_;  // the scene instances Sims hold, this frame
+    // By scene instance: the skinned mesh a worn object is drawn with and its own (see moveWithHolders).
+    std::map<std::size_t, std::pair<int, int>> onHolders_;
     // The shadow each held object had before a Sim took it, by scene instance (see shadeHeld).
     std::map<std::size_t, ts2::scene::objectshadow::Kind> heldShadows_;
     // Per neighbor: its held wants and fears (GUIDs) in the order they were held. Saved holds come

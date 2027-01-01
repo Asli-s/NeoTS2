@@ -382,6 +382,9 @@ struct SkinJoint {
     // doesn't move the joint, the model is posed with this rather than the skeleton's (long hair
     // hangs its hair joints lower than the skeleton has them).
     std::optional<Transform> rest;
+    // The number of a joint the model lacks, having no skeleton of its own: the Sim that has the object
+    // in a slot moves it with its own joint of that number. -1 for the model's own joints.
+    int holderJoint = -1;
 };
 
 // A morph a clip can weigh by its blend group and name (both lower case).
@@ -396,6 +399,7 @@ struct Mesh {
     std::string name;
     std::vector<Primitive> primitives;
     std::vector<SkinJoint> skin;
+    bool followsHolder = false;  // see SkinJoint::holderJoint
     std::vector<MorphName> morphs;  // the morphs its primitives take, by Primitive::morphs
     // What the mouse is tested against, when `pickRead`: the bounding meshes and joint hulls of its
     // models (see scenegraph::Mesh::bounds), placed and skinned as its primitives are, with no
@@ -547,7 +551,6 @@ struct Instance {
     SunTest sunTest = SunTest::BoxCentre;
     // Not in the original game: a Sim with the alien skin tone, whose soft skin light is blue.
     bool alienSkin = false;
-    std::vector<float> sun;
     // Walls that let light through (deck skirts) and floors' edges: lit by the outdoor lights and the sun the
     // buildings' shadow leaves, as lot objects outdoors are, instead of a light map.
     bool litOutdoors = false;
@@ -849,6 +852,9 @@ struct Actor {
         // Where it sits from that node: the slots of the objects it is in, as a bowl in the hand
         // holds its food, and the slotOffset of each.
         Transform offset;
+        // For a model that follows its holder (see SkinJoint::holderJoint): the rig node of each skin entry.
+        // `node` and `offset` then only place its other vertices.
+        std::vector<int> joints;
     };
     // What a Sim holds, or what hangs in a lot object's slots from their bones as posed.
     std::vector<Held> held;
@@ -937,6 +943,7 @@ struct ObjectLighting {
         bool operator==(const Light&) const = default;
     };
     std::vector<Light> lights;  // the renderer uses the first eight
+    std::size_t pixelDirectionals = 3;  // at most this many directional ones are lit per pixel (see perPixelLights)
     std::int16_t room = 0;      // the room it is the light of, 0 outdoors
     // Lights only Sims get outdoors (a lighting state's simFill1 and simFill2), see withSimLights.
     std::vector<Light> simLights;

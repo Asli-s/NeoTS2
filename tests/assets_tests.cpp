@@ -14,6 +14,8 @@
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
 #include "paths/languages.hpp"
+#include "scene/object_shadow_picture.hpp"
+#include "scene/rig.hpp"
 #include "scene/animation_library.hpp"
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
@@ -3577,6 +3579,89 @@ void skinnedGroupsStandWhereTheirBonesAre() {
     }
 }
 
+void partsWithoutASkeletonFollowTheirHolder() {
+    using ts2::scene::Transform;
+    const testres::MeshSkin skin{0, 41, {0, 0, 1}, {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0.5f, 0}};
+    auto resources = testres::squareModel("part");
+    resources[3].data = testres::mesh("part_tslocator_gmdc", "square", {0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1}, {0, 1, 1, 1, 1, 0, 0, 0},
+                                      {0, 1, 2, 0, 2, 3}, nullptr, &skin);
+    const auto root = testres::gameFolder("neots2-builder-holder-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int still = builder.model("part", {}), worn = builder.skinnedModel("part", {});
+        CHECK(still >= 0 && worn >= 0);
+        if (still >= 0 && worn >= 0) {
+            CHECK(builder.scene().meshes[static_cast<std::size_t>(still)].followsHolder);
+            ts2::scene::Rig rig;
+            rig.nodes.push_back({"root_trans", -1, {5, 0, 0}, {0, 0, 0, 1}});
+            rig.nodes.push_back({"pelvis", 0, {0, 0, 2}, {0, 0, 0, 1}});
+            rig.nodes[0].joint = 0;
+            rig.nodes[1].joint = 7;
+            ts2::scene::Scene scene;
+            scene.meshes.push_back(builder.scene().meshes[static_cast<std::size_t>(worn)]);
+            const auto& mesh = scene.meshes.front();
+            CHECK(mesh.skin.size() == 1 && mesh.skin.front().holderJoint == 0);
+            for (const int number : {7, 9}) {
+                scene.meshes.front().skin.front().holderJoint = number;
+                scene.instances.assign(1, {});
+                scene.instances.front().mesh = 0;
+                ts2::scene::Actor sim;
+                sim.rig = std::make_shared<const ts2::scene::Rig>(rig);
+                sim.place = Transform::at(10, 0, 0, 0);
+                sim.held.push_back({0, 1, Transform::at(0, 3, 0, 0), ts2::scene::skinNodes(mesh, rig)});
+                scene.actors.assign(1, sim);
+                ts2::scene::ScenePose pose;
+                ts2::scene::poseActors(scene, 0, pose);
+                CHECK(pose.places.size() == 1 && pose.places.front().second.m == sim.place.m);
+                CHECK(pose.joints.size() == 1 && pose.joints.front().second.size() == 1);
+                if (pose.joints.size() == 1 && pose.joints.front().second.size() == 1) {
+                    float at[3] = {0, 0, 1};
+                    pose.joints.front().second.front().apply(at, true);
+                    CHECK(at[0] == 5 && at[1] == 0 && at[2] == (number == 7 ? 2.0f : 0.0f));
+                }
+                ts2::scene::Actor own;
+                own.object = 4;
+                own.instance = 0;
+                own.rig = std::make_shared<const ts2::scene::Rig>(ts2::scene::Rig{});
+                own.skinned.push_back({0, {-1}});
+                scene.objectActors.assign(1, own);
+                ts2::scene::ScenePose clipped;
+                ts2::scene::poseActors(scene, 0, clipped);
+                CHECK(clipped.joints.size() == 1 && clipped.joints.front().second.size() == 1 && pose.joints.size() == 1);
+                CHECK((clipped.joints.front().second.front().m == pose.joints.front().second.front().m));
+                CHECK(clipped.places.size() == 1 && clipped.places.front().second.m == sim.place.m);
+                scene.objectActors.clear();
+            }
+            ts2::scene::Mesh mixed;
+            mixed.skin.resize(2);
+            mixed.skin[0].holderJoint = 7;
+            mixed.skin[1].placement = Transform::at(1, 0, 0, 0);
+            const std::vector<Transform> world{Transform::at(0, 0, 0, 0), Transform::at(0, 0, 2, 0)};
+            std::vector<Transform> joints;
+            ts2::scene::followHolder(mixed, {1, 1}, world, Transform::at(0, 3, 0, 0), joints);
+            CHECK((joints.size() == 2 && joints[0].m == world[1].m && joints[1].m == Transform::at(1, 3, 0, 0).m));
+            joints[1] = Transform::at(0, 0, 4, 0);
+            ts2::scene::followHolder(mixed, {1, 1}, world, Transform::at(0, 3, 0, 0), joints);
+            CHECK((joints[0].m == world[1].m && joints[1].m == Transform::at(0, 3, 4, 0).m));
+
+            namespace shadow = ts2::scene::objectshadow;
+            const std::vector<Transform> away{Transform::at(30, 0, 0, 0)};
+            const auto asPosed = shadow::liveCamera(mesh, Transform::at(0, 0, 0, 0), {}, 0, {1, 0, 1}, &away);
+            const auto asMoved = shadow::liveCamera(mesh, Transform::at(0, 0, 0, 0), {30, 0, 0}, 0, {1, 0, 1});
+            CHECK(asPosed && asMoved);
+            if (asPosed && asMoved) {
+                for (const float x : {0.0f, 1.0f}) {
+                    const auto across = [&](const std::array<float, 16>& c, std::size_t row) { return c[row] * (30 + x) + c[row + 1] * x + c[row + 2] + c[row + 3]; };
+                    CHECK(std::abs(across(*asPosed, 0)) < 1 && std::abs(across(*asPosed, 4)) < 1);
+                    CHECK(std::abs(across(*asPosed, 0) - across(*asMoved, 0)) < 1e-3f);
+                }
+            }
+        }
+    }
+    std::filesystem::remove_all(root);
+}
+
 void modelsAreMadeAgainAtAnotherDetail() {
     testres::MeshSkin skin;
     skin.second = 0.25f;
@@ -5027,6 +5112,7 @@ std::vector<Test> assetTests() {
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
         {"joint hulls are clicked where their joints rest", jointHullsAreClickedWhereTheirJointsRest},
         {"skinned groups stand where their bones are", skinnedGroupsStandWhereTheirBonesAre},
+        {"parts without a skeleton follow their holder", partsWithoutASkeletonFollowTheirHolder},
         {"models are made again at another detail", modelsAreMadeAgainAtAnotherDetail},
         {"a level without a click shape takes the first item's", aLevelWithoutAClickShapeTakesTheFirstItems},
         {"a hair's simpler twin is found by name", aHairsSimplerTwinIsFoundByName},
