@@ -678,6 +678,34 @@ void findLocationForNeedsItsReferenceToTakeAnObjectAway() {
     CHECK(takeAway(1) == Outcome::True && placed.x == ts2::sim::kOffLot);
 }
 
+void findLocationForTakesEveryPartOutOfTheWorld() {
+    constexpr std::int32_t kSpot = 5 * 65536 + 32768;
+    MemoryCodeSource code;
+    SmallWorld w;
+    const auto part = [&](std::uint32_t guid, std::uint16_t subIndex) -> ts2::sim::SimObject& {
+        auto d = typed(guid);
+        d.fields[ts2::objd::field::kMultiTileMasterId] = 3;
+        d.fields[ts2::objd::field::kMultiTileSubIndex] = subIndex;
+        return w.world.create(kObjectGroup, d);
+    };
+    auto& lead = part(0x0B000001, 0);
+    auto& side = part(0x0B000002, 1);
+    auto& other = part(0x0B000003, 0);
+    lead.data[ts2::sim::kLeadTileField] = side.data[ts2::sim::kLeadTileField] = lead.id;
+    other.data[ts2::sim::kLeadTileField] = other.id;
+    for (auto* o : {&lead, &other}) {
+        ts2::sim::snapTo(w.world, *o, {kSpot, kSpot, 1, std::int16_t{2}});
+    }
+    Instruction find = call(0x0010, T, F);
+    const std::uint8_t operands[10] = {1, 0, 0x08, 0, owner::kLiteral, static_cast<std::uint8_t>(side.id), 0, owner::kLiteral, 1, 0};
+    std::copy(std::begin(operands), std::end(operands), find.operands.begin());
+    code.add(kObjectGroup, 0x1000, bhav({find}));
+    Vm vm(code, {}, &w.world);
+    CHECK(side.x != ts2::sim::kOffLot);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(lead.x == ts2::sim::kOffLot && side.x == ts2::sim::kOffLot && other.x == kSpot);
+}
+
 // Find Location For flag 0x40 (the flies around a reference) starts in front of the reference: the walk
 // goes round from its facing, and a start tile that isn't that way from the reference's position gives
 // way to the tile in front, while one that is stays.
@@ -5340,6 +5368,24 @@ void heldObjectsComeAlongWithTheirHolder() {
     sim.level = 3;
     world.updateRoom(sim);
     CHECK(held.level == 3);
+}
+
+void objectsInAnotherRoomAreToldOnce() {
+    ts2::sim::World world;
+    ts2::objd::ObjectDefinition definition;
+    auto& holder = world.create(1, definition, 1);
+    auto& held = world.create(1, definition);
+    holder.slots[0] = held.id;
+    CHECK(world.takeRoomsToCheck().empty());
+    holder.data[0x1D] = 3;
+    world.updateRoom(holder);
+    world.updateRoom(holder);
+    const auto moved = world.takeRoomsToCheck();
+    CHECK(std::ranges::count(moved, holder.id) >= 1 && std::ranges::count(moved, held.id) >= 1);
+    CHECK(world.takeRoomsToCheck().empty());
+    holder.checkedRoom = held.checkedRoom = 3;
+    world.updateRoom(holder);
+    CHECK(world.takeRoomsToCheck().empty());
 }
 
 // A Sim's effect at a slot gets the slot's bone from the template person's bone names, as Sims'
@@ -10037,6 +10083,10 @@ void aLoadedClipStartedPartwayGoesOnWhereItWas() {
     clip.plays = 1;
     clip.rate = 1;
     clip.startedMsAgo = 100;
+    clip.eventTree = 0x1003;
+    clip.eventObjectGuid = entry.guid;
+    clip.lengthMs = 900.0f;
+    clip.fadeOutMs = 200;
     for (const float at : {2041.0f, 100.0f}) {
         clip.atMs = at;
         lot.savedAnimations[1] = {clip};
@@ -10045,6 +10095,8 @@ void aLoadedClipStartedPartwayGoesOnWhereItWas() {
         const auto* object = world.find(1);
         CHECK(object != nullptr && object->animation && world.clockMs() - object->animation->clipStartMs() == at);
         CHECK(object != nullptr && object->animation && object->animation->pace.fromMs.has_value() == (at > 100));
+        CHECK(object != nullptr && object->animation && object->animation->eventTree == 0x1003 && object->animation->eventCodeOwner == object->group &&
+              object->animation->eventStackObject == 0 && object->animation->tellsEnd && object->animation->lengthMs == 900);
     }
 }
 
@@ -10274,6 +10326,7 @@ std::vector<Test> vmObjectTests() {
         {"object tokens name Sims by their given name", objectTokensNameSimsByTheirGivenName},
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
         {"Find Location For needs its reference to take an object away", findLocationForNeedsItsReferenceToTakeAnObjectAway},
+        {"Find Location For takes every part out of the world", findLocationForTakesEveryPartOutOfTheWorld},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"Find Location For skips diagonal walls and locked tiles", findLocationForSkipsDiagonalWallsAndLockedTiles},
         {"the game speed waits for the cutscene", theGameSpeedWaitsForTheCutscene},
@@ -10419,6 +10472,7 @@ std::vector<Test> vmObjectTests() {
         {"Cleared recolours leave other subsets alone", clearedRecoloursLeaveOtherSubsetsAlone},
         {"Play/Stop Sound Event names the sound and its source", soundEventNamesTheSoundAndItsSource},
         {"held objects come along with their holder", heldObjectsComeAlongWithTheirHolder},
+        {"objects that got another room are checked once", objectsInAnotherRoomAreToldOnce},
         {"Effect Stop/Start asks for effects", effectStopStartAsksForEffects},
         {"Effect Stop/Start names a Sim's bone from the template person", effectStopStartNamesASimsBoneFromTheTemplatePerson},
         {"Cinematic checks its actors and starts none", cinematicChecksItsActorsAndStartsNone},

@@ -1161,6 +1161,7 @@ public:
     bool leavesWithContainer(const SimObject& object) const;
     void cleanUpAroundSim(SimObject& sim);
     void takeAway(SimObject& object, bool cleanUpAll);
+    void leaveWorld(SimObject& object);
     void faceLikeStackObject(SimObject& created, std::uint8_t flags);
     bool breakPoint(const bhav::Instruction& in, Frame& f);
     bool randomNumber(const bhav::Instruction& in, Frame& f);
@@ -1261,7 +1262,6 @@ public:
     void leaveContainer(SimObject& object);
     std::optional<ModelBone> slotBone(const SimObject& object, const ObjectType* type, const slot::Entry& entry);
     bool effectStopStart(const bhav::Instruction& in, Frame& f);
-    std::optional<ModelBone> modelJoint(const SimObject& object, const std::string& name);
     bool snapInto(const bhav::Instruction& in, Frame& f);
     void takeOutOfSlot(SimObject& object);
     // Out of its container's slot and off the lot.
@@ -1304,6 +1304,7 @@ public:
     bool animateOverlay(const bhav::Instruction& in, Frame& f);
     void layOverlay(SimObject& sim, PlayingOverlay overlay);
     bool animateStop(const bhav::Instruction& in, Frame& f);
+    void endRunAtOnce(SimObject& object, const RunResult& r, const std::string& what) const;
     void tellKilled(std::int16_t objectId, const PlayingOverlay& overlay, double now);
     bool animateObject(const bhav::Instruction& in, Frame& f);
     bool lookAt(const bhav::Instruction& in, Frame& f);

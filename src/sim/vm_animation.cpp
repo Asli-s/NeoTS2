@@ -583,6 +583,7 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     // Object clip of the game's saves has it.
     play.category = entryCategory(name, content::animationCategory(text));
     play.tellsEnd = true;
+    play.skipsBlendingOut = !play.blendsOut;
     // The clip it replaces plays on under it until it ends or the new one crossfades it. The game
     // keeps each clip until it ends, so when the one replaced has already ended (a pose of no length),
     // an earlier clip still playing stays under the new one: a skill meter's level-up flip turns all
@@ -726,6 +727,25 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
+// After a tree run at once on `object`'s stack. One that waits or fails has the object reset, and one that
+// doesn't exist is only false. `what` names the tree in the error when the engine can't run it.
+void Execution::endRunAtOnce(SimObject& object, const RunResult& r, const std::string& what) const {
+    if (r.outcome == Outcome::MissingCode && r.group == 0) {
+        return;
+    }
+    switch (r.outcome) {
+    case Outcome::True:
+    case Outcome::False:
+        return;
+    case Outcome::Unsupported:
+    case Outcome::MissingCode:
+        throw Stop{r.outcome, what + ": " + r.reason, r.detail};
+    default:
+        object.failedRun = FailedRun{r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.detail.empty() ? r.reason : r.reason + " " + r.detail, false,
+                                     r.group, r.instance, r.pc};
+    }
+}
+
 // An overlay ended at once tells its event tree -1, so the standing idle's tree knows to start it again.
 void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay, double now) {
     SimObject* object = world().find(objectId);
@@ -741,9 +761,9 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
                                       : runOnObject(*object, overlay.codeOwner, overlay.eventTree, overlay.stackObject, args);
     if (world().find(objectId) == object) {
         temps = before;
-    }
-    if (r.outcome == Outcome::Unsupported) {
-        throw Stop{r.outcome, r.reason, r.detail};
+        if (r.outcome != Outcome::MissingCode) {
+            endRunAtOnce(*object, r, "overlay event tree");
+        }
     }
 }
 

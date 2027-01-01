@@ -139,8 +139,7 @@ struct PlayingAnimation {
     // drive on from their end event.
     bool tellsEnd = false;
     int endEventsTold = 0;  // 0 none, 1 the fade out, 2 all (a clip Animate Stop ends tells none)
-    // An Animate Sim clip with no fade out tells no kBlendingOutEvent, only the two at its end.
-    // Whether an Animate Object clip with none does the same is not known yet.
+    // A clip with no fade out tells no kBlendingOutEvent, only the two at its end.
     bool skipsBlendingOut = false;
     // When the next Animate Sim started while this clip still played out its fade: its tree hears
     // kKilledEvent then, and its end events still at its own end.

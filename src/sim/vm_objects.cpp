@@ -121,12 +121,32 @@ void Execution::cleanUpAroundSim(SimObject& sim) {
     }
 }
 
-// Takes an object out of its container's slot and off the lot at once, so a Sim can take the next
-// thing into the hand it emptied, and marks it for deletion. It runs Placement and Pickup as it goes
-// (see leaveSpot). A multi-tile object goes whole: every part runs Pickup, then all of them leave.
-// Sims in the middle of using it are reset, and with `cleanUpAll` so is all else they are using.
-void Execution::takeAway(SimObject& object, bool cleanUpAll) {
+// Takes an object out of its container's slot and out of the world. It runs Placement and Pickup as it
+// goes (see leaveSpot). A multi-tile object goes whole: every part runs Pickup, then all of them leave.
+void Execution::leaveWorld(SimObject& object) {
     constexpr std::uint16_t kPickup = 10;  // OBJf entry
+    if (object.definition.field(objd::field::kMultiTileMasterId) == 0) {
+        leaveSpot(object, true);
+        takeOutOfWorld(object);
+        return;
+    }
+    const std::vector<std::int16_t> parts = objectAndParts(world(), object);
+    for (const std::int16_t id : parts) {
+        if (SimObject* part = world().find(id)) {
+            runObjectFunction(*part, kPickup);
+        }
+    }
+    for (const std::int16_t id : parts) {
+        if (SimObject* part = world().find(id)) {
+            takeOutOfWorld(*part);
+        }
+    }
+}
+
+// Takes an object out of the world at once (see leaveWorld), so a Sim can take the next thing into the
+// hand it emptied, and marks it for deletion. Sims in the middle of using it are reset, and with
+// `cleanUpAll` so is all else they are using.
+void Execution::takeAway(SimObject& object, bool cleanUpAll) {
     SimObject* whole = &object;
     const bool isPart = object.definition.field(objd::field::kMultiTileMasterId) != 0;
     if (isPart && object.data[kLeadTileField] > 0) {
@@ -145,22 +165,7 @@ void Execution::takeAway(SimObject& object, bool cleanUpAll) {
     if (whole->isPerson()) {
         cleanUpAroundSim(*whole);
     }
-    if (isPart) {
-        const std::vector<std::int16_t> parts = objectAndParts(world(), *whole);
-        for (const std::int16_t id : parts) {
-            if (SimObject* part = world().find(id)) {
-                runObjectFunction(*part, kPickup);
-            }
-        }
-        for (const std::int16_t id : parts) {
-            if (SimObject* part = world().find(id)) {
-                takeOutOfWorld(*part);
-            }
-        }
-    } else {
-        leaveSpot(*whole, true);
-        takeOutOfWorld(*whole);
-    }
+    leaveWorld(*whole);
     whole->sparesOthersInUse = !cleanUpAll;
     world().remove(*whole);
 }
@@ -3125,19 +3130,8 @@ int Execution::scriptRunTree(const std::string& name, std::int16_t stackObject, 
         return 0;
     }
     const RunResult r = runOnMe(type->group, *tree, stackObject, args);
-    switch (r.outcome) {
-    case Outcome::True:
-        return 1;
-    case Outcome::False:
-        return 0;
-    case Outcome::Unsupported:
-    case Outcome::MissingCode:
-        throw Stop{r.outcome, "RunTree " + name + ": " + r.reason, r.detail};
-    default:
-        self.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason + " " + r.detail) + " in " +
-                                   hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
-        return 0;
-    }
+    endRunAtOnce(self, r, "RunTree " + name);
+    return r.outcome == Outcome::True ? 1 : 0;
 }
 
 // Message: runs objects' message handlers (OBJf entry 0x24) at once on my stack, with the receiver as
@@ -3166,19 +3160,7 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
             return;
         }
         const RunResult r = runOnMe(type->group, (*functions)[kMessageHandlerEntry].action, receiver.id, words);
-        switch (r.outcome) {
-        case Outcome::True:
-        case Outcome::False:
-            return;
-        case Outcome::Unsupported:
-        case Outcome::MissingCode:
-            throw Stop{r.outcome, r.reason, r.detail};
-        default:
-            // As for any tree run at once: a handler that waits or fails is an error on my stack.
-            me().failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "a message handler waited" : r.reason + " " + r.detail) + " in " +
-                                       hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
-            return;
-        }
+        endRunAtOnce(me(), r, "message handler");
     };
     const std::uint8_t flags = o[4];
     if (flags & 0x02) {

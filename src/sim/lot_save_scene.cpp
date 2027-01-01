@@ -89,6 +89,7 @@ struct Playing {
     std::int32_t category = 1;
     std::int16_t eventObject = 0;
     std::uint16_t eventTree = 0;
+    std::uint32_t eventCodeOwner = 0;
     std::uint32_t eventObjectGuid = 0;
     std::int16_t ikObject = 0;
     AnimationAnchor anchor;
@@ -163,6 +164,7 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         p.plays = p.playsLeft = clip.loops ? -1 : 1;
         p.category = clip.category;
         p.eventTree = clip.eventTree;
+        p.eventCodeOwner = clip.eventCodeOwner;
         p.eventObject = clip.eventStackObject;
         p.ikObject = clip.ikTarget;
         if (clip.fades) {
@@ -199,6 +201,11 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         const cobject::Animation* was = templateFor(animations, *p.name, "sim", otherwise);
         p.type = was != nullptr && isSimClip(*was) ? was->request.type : "sim";
         p.layer = was != nullptr && isSimClip(*was) ? was->instance.layer : 2;
+        if (was != nullptr && was->request.name == *p.name) {
+            p.eventTree = was->request.eventTree;
+            p.eventObject = was->request.eventObject;
+            p.eventObjectGuid = was->request.eventObjectGuid;
+        }
         out.push_back(p);
     }
     for (const PlayingOverlay& overlay : object.overlays) {
@@ -223,6 +230,7 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         p.flipped = overlay.flipped;
         p.category = overlay.category;
         p.eventTree = overlay.eventTree;
+        p.eventCodeOwner = overlay.codeOwner;
         p.eventObject = overlay.stackObject;
         p.ikObject = overlay.ikTarget;
         p.fades = std::pair{overlay.blendsIn ? overlay.blendInMs.value_or(kOverlayBlendMs) : 0.0f,
@@ -580,6 +588,25 @@ std::array<cobject::Word, 7> newSettings(const cobject::AnimatablePart& another)
     return settings;
 }
 
+// The type whose code holds a clip's event tree. Several can share that code, so the event's own object
+// and the one playing the clip come first.
+std::uint32_t eventCodeGuid(const Playing& p, const SimObject& object, const World& world, const TypeOwners* owners) {
+    const SimObject* target = p.eventObject != 0 ? world.find(p.eventObject) : &object;
+    if (p.eventTree != 0 && p.eventCodeOwner != 0) {
+        for (const SimObject* o : {target, &object}) {
+            if (o != nullptr && o->group == p.eventCodeOwner) {
+                return o->definition.guid();
+            }
+        }
+        if (owners != nullptr) {
+            if (const auto listed = owners->guidByGroup.find(p.eventCodeOwner); listed != owners->guidByGroup.end()) {
+                return listed->second;
+            }
+        }
+    }
+    return target != nullptr ? target->definition.guid() : 0;
+}
+
 } // namespace
 
 namespace lot_save_detail {
@@ -675,13 +702,9 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
     }
     std::vector<cobject::Animation>& animations = record.animatable.animations;
     std::vector<Playing> playing = playingNow(object, world, nowMs, animations, otherwise);
-    // Each animation names the object its events go to and that object's type by GUID, which is
-    // where a load looks the event tree up. One with an event tree and no object given names the
-    // object itself. One with neither keeps 0 with the object's own GUID, as the game's saves hold it.
+    // Each animation names the stack object of its events, which can be 0, and by GUID the type whose
+    // code holds the event tree.
     for (Playing& p : playing) {
-        if (p.eventObject == 0 && p.eventTree != 0) {
-            p.eventObject = object.id;
-        }
         // The time saved into a clip goes by the clip's own length where the world knows it: an
         // overlay held until stopped keeps another length, and a load wraps the time by the clip's
         // length without end when that is 0 and the time isn't (a carry pose).
@@ -690,8 +713,9 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
                 p.lengthMs = p.rate != 0 ? *ms / std::abs(p.rate) : 0.0;
             }
         }
-        const SimObject* target = p.eventObject != 0 ? world.find(p.eventObject) : &object;
-        p.eventObjectGuid = target != nullptr ? target->definition.guid() : 0;
+        if (p.eventObjectGuid == 0) {
+            p.eventObjectGuid = eventCodeGuid(p, object, world, owners);
+        }
         const bool overlay = p.type.starts_with("ov") || p.type == "osl";
         const bool fullBody = p.type.starts_with("si") || p.type == "obj";
         if (const auto& moves = world.animationMovesSkeleton(); moves && p.name != nullptr && (overlay || fullBody)) {

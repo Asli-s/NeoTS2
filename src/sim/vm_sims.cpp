@@ -1663,7 +1663,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
         }
     }
     if (change.sourceGuid) {
-        diag::warnOnce("Change Outfit: an outfit from a source isn't worn yet (PR-63)");
+        diag::warnOnce("Change Outfit: an outfit from a source is only worn in the app, which builds the clothes");
         return true;
     }
     // A category with no clothes leaves the Sim as it is. A Sim that aged here is checked in its new

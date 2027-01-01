@@ -10,8 +10,8 @@
 namespace ts2::sim::vm_detail {
 
 // Find Location For. Operands:
-//   byte 0     mode: 0 the reference's room, then any room, 1 out of its slot and the world and true
-//              (a Sim boarding the school bus, more for multi-tile objects and Sims not known yet),
+//   byte 0     mode: 0 the reference's room, then any room, 1 out of its slot and the world with all
+//              its parts, and true (a Sim boarding the school bus),
 //              2 only the room, 3 the line the reference faces, in its room, 4 the same turned a
 //              quarter, 7 by the reference's routing slot, 8 by a global slot (bytes 10-11), 5 and 6
 //              by the reference's routing slot numbered in the param (5) or local (6) bytes 10-11
@@ -57,8 +57,7 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
         return false;
     }
     if (o[0] == 1) {
-        leaveSpot(*placed, true);
-        takeOutOfWorld(*placed);
+        leaveWorld(*placed);
         return true;
     }
     if (bySlot) {
@@ -350,8 +349,8 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         world().markFootprintChanged(self.id);
         return true;
     }
-    // An object is put at the spot and then turned, as Find Location For does (see putAtSpot). A Sim's
-    // own moves are not known yet, and Sims have no Placement or Pickup to run.
+    // An object is put at the spot and then turned, as Find Location For does (see putAtSpot). The game
+    // moves a Sim the same way, but Sims have no Placement or Pickup to run.
     if (self.isPerson()) {
         leaveContainer(self);
         snapTo(world(), self, *target);

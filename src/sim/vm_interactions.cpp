@@ -442,18 +442,7 @@ void Execution::queueSkipped(const SimObject& sim, SimObject& object) {
         return;
     }
     const RunResult r = runOnObject(object, type->group, tree, sim.id, {});
-    switch (r.outcome) {
-    case Outcome::True:
-    case Outcome::False:
-        return;
-    case Outcome::Unsupported:
-    case Outcome::MissingCode:
-        throw Stop{r.outcome, "queue skipped: " + r.reason, r.detail};
-    default:
-        object.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "a queue skipped tree waited" : r.reason + " " + r.detail) + " in " +
-                                     hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
-        return;
-    }
+    endRunAtOnce(object, r, "queue skipped");
 }
 
 // Takes out of `sim`'s main queue (or sub-queue when `nested`) the first interaction with a lower
@@ -816,18 +805,7 @@ void Execution::runPushedAtOnce(SimObject& sim, const SimObject& object, const Q
     }
     const RunResult r = onMe ? runOnMe(pushed.group, pushed.action, object.id, pushed.args)
                              : runOnObject(sim, pushed.group, pushed.action, object.id, pushed.args);
-    switch (r.outcome) {
-    case Outcome::True:
-    case Outcome::False:
-        return;
-    case Outcome::Unsupported:
-    case Outcome::MissingCode:
-        throw Stop{r.outcome, "interaction run at once: " + r.reason, r.detail};
-    default:
-        sim.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
-                                  hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
-        return;
-    }
+    endRunAtOnce(sim, r, "interaction run at once");
 }
 
 // BUGFIX: the original queues Give Birth again and again behind another urgent interaction.

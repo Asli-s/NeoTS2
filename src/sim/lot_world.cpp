@@ -527,7 +527,7 @@ void restoreLastClip(const content::Lot& lot, std::uint32_t id, SimObject& sim, 
 // its default pose. Shipped saves only hold clips played once or until stopped. A clip saved with more
 // plays is left out, as its length isn't known while the lot loads. So is a rate outside what the speed
 // byte can give.
-void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& object, const World& world) {
+void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& object, CodeSource& code, const World& world) {
     const double nowMs = world.clockMs();
     const auto saved = lot.savedAnimations.find(id);
     if (saved == lot.savedAnimations.end() || object.isPerson()) {
@@ -559,8 +559,19 @@ void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& obj
             play.category = world.animationCarries() && world.animationCarries()(a.name) ? cat::kCarry : cat::kNormal;
         }
         play.lengthMs = std::numeric_limits<float>::infinity();
+        if (const ObjectType* owner = code.objectType(a.eventObjectGuid); owner != nullptr && a.eventTree != 0) {
+            play.eventTree = a.eventTree;
+            play.eventCodeOwner = owner->group;
+            play.eventStackObject = a.eventObject;
+            play.tellsEnd = true;
+            play.skipsBlendingOut = !(a.fadeOutMs > 0);
+            if (!play.loops && a.lengthMs && std::isfinite(*a.lengthMs) && *a.lengthMs >= 0) {
+                play.lengthMs = *a.lengthMs;
+                play.fadeOutMs = a.fadeOutMs > 0 ? a.fadeOutMs : 0.0f;
+            }
+        }
         // The latest is found first, then the one it went over. That one is kept only when played
-        // until stopped, as a clip played once would have no end here. It fades as Animate Object's
+        // until stopped, as a clip played once can have no end here. It fades as Animate Object's
         // clips do, so it plays on under the latest.
         if (object.animation) {
             if (play.loops) {
@@ -961,7 +972,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         restoreOverlays(lot, saved.id, object, code, world.clockMs());
         restoreSimClip(lot, saved.id, object);
-        restoreObjectClip(lot, saved.id, object, world);
+        restoreObjectClip(lot, saved.id, object, code, world);
         // An object or Sim whose type changed since the save (a patch, expansion or mod), or that has
         // its fallback type, will start over.
         // Its attributes first take the type's count, keeping the values that still fit. The game leaves

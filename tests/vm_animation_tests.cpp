@@ -1427,8 +1427,9 @@ void animateObjectKeepsAnEarlierClipStillPlaying() {
     CHECK(meter.ending && meter.ending->name == "o-meter-pose-10" && meter.animation->name == "o-meter-pose-5");
 }
 
-// Animate Object's event tree (bytes 4-5) hears the clip's own events, then 9997, 9998 and 9999 at
-// its end, run on the object that plays it. A clip Animate Stop ends tells nothing more.
+// Animate Object's event tree (bytes 4-5) hears the clip's own events, then 9998 and 9999 at its end,
+// run on the object that plays it, and 9997 before them when the clip fades out. A clip Animate Stop
+// ends tells nothing more.
 void animateObjectEventsReachTheirTree() {
     Instruction animate;
     animate.opcode = 0x0069;
@@ -1452,6 +1453,8 @@ void animateObjectEventsReachTheirTree() {
         expr(owner::kMyData, 0x22, op::kAssign, owner::kParam, 2, T, E),
     }, 5));
     code.add(kObjectGroup, 0x1002, bhav({stop}));
+    animate.operands[2] = 0;
+    code.add(kObjectGroup, 0x1003, bhav({animate}));
     ts2::sim::World world;
     world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
     world.setAnimationEvents([](const std::string& name) -> const std::vector<ts2::sim::AnimationEvent>& {
@@ -1467,17 +1470,26 @@ void animateObjectEventsReachTheirTree() {
     CHECK(car.data[0x20] == 5 && car.data[0x21] == 1);
     world.advanceClock(600);
     tell();
-    CHECK(car.data[0x20] == 5 + 9997 + 9998 + 9999 && car.data[0x21] == 4 && car.data[0x22] == 100);
+    CHECK(car.data[0x20] == 5 + 9998 + 9999 && car.data[0x21] == 3 && car.data[0x22] == 100);
     tell();
-    CHECK(car.data[0x21] == 4);
+    CHECK(car.data[0x21] == 3);
     CHECK(vm.run(car, kObjectGroup, 0x1000).outcome == Outcome::True);
     world.advanceClock(500);
     tell();
-    CHECK(car.data[0x21] == 5);
+    CHECK(car.data[0x21] == 4);
     CHECK(vm.run(car, kObjectGroup, 0x1002).outcome == Outcome::True);
     world.advanceClock(1000);
     tell();
-    CHECK(car.data[0x21] == 5);
+    CHECK(car.data[0x21] == 4);
+
+    car.data[0x20] = 0;
+    CHECK(vm.run(car, kObjectGroup, 0x1003).outcome == Outcome::True);
+    world.advanceClock(900);
+    tell();
+    CHECK(car.data[0x20] == 5 + 9997);
+    world.advanceClock(100);
+    tell();
+    CHECK(car.data[0x20] == 5 + 9997 + 9998 + 9999);
 }
 
 void animateStartsAtAnEvent() {

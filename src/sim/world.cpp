@@ -577,6 +577,12 @@ void World::updateRoom(SimObject& object) {
     if (room != RoomMap::kNoRoom) {
         object.data[kRoomField] = static_cast<std::int16_t>(room);
     }
+    const auto keep = [this](const SimObject& o) {
+        if (o.data[kRoomField] != o.checkedRoom && (roomsToCheck_.empty() || roomsToCheck_.back() != o.id)) {
+            roomsToCheck_.push_back(o.id);
+        }
+    };
+    keep(object);
     // A broken save can nest slots in a ring, so the walk stops at a depth no real stack of objects reaches.
     constexpr int kDeepestSlots = 16;
     const auto carry = [&](const auto& self, const SimObject& holder, int depth) -> void {
@@ -590,6 +596,7 @@ void World::updateRoom(SimObject& object) {
                 held->y = holder.y;
                 held->level = holder.level;
                 held->data[kRoomField] = holder.data[kRoomField];
+                keep(*held);
                 self(self, *held, depth + 1);
             }
         }

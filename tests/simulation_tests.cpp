@@ -6714,6 +6714,31 @@ void hurriedClipsSaveTheMomentTheyShow() {
     CHECK(briefest.fadesPast == 1 && briefest.lengthMs && near(*briefest.lengthMs, 200 + ts2::sim::kAnimateFadeMs));
 }
 
+void aClipsEventsAreSavedWithTheTypeOfTheirCode() {
+    constexpr std::uint32_t kSofaGroup = 0x7FAE06B0, kSofaGuid = 0x0C0B1234;
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::PlayingOverlay o;
+    o.name = "a2o-sofa-getout";
+    o.lengthMs = 100000;
+    o.eventTree = 0x2053;
+    o.codeOwner = kSofaGroup;
+    o.stackObject = sim.id;
+    sim.overlays = {o};
+    ts2::sim::TypeOwners owners;
+    owners.guidByGroup = {{kSofaGroup, kSofaGuid}};
+    const auto saved = [&] {
+        return ts2::sim::lot_save_detail::sceneRecord({}, sim, world, 2000, nullptr, nullptr, &owners).animatable.animations.at(0).request;
+    };
+    CHECK(saved().eventObject == sim.id && saved().eventTree == 0x2053 && saved().eventObjectGuid == kSofaGuid);
+    sim.overlays[0].stackObject = 0;
+    CHECK(saved().eventObject == 0 && saved().eventObjectGuid == kSofaGuid);
+    sim.overlays[0].codeOwner = kObjectGroup;
+    CHECK(saved().eventObjectGuid == 0x51515151);
+    sim.overlays[0].eventTree = 0;
+    CHECK(saved().eventObject == 0 && saved().eventObjectGuid == 0x51515151);
+}
+
 // An object's clip played until stopped is saved while it plays, and left out once Animate Stop has
 // stopped it, as the game's saves keep no clip that has ended. A video game console stopped by its
 // turn off came back from the save with its disc spinning.
@@ -8508,6 +8533,7 @@ std::vector<Test> simulationTests() {
         {"a saved Animate Sim names its clip", aSavedAnimateSimNamesItsClip},
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},
+        {"a clip's events are saved with the type of their code", aClipsEventsAreSavedWithTheTypeOfTheirCode},
         {"a stopped looping clip is not saved", aStoppedLoopingClipIsNotSaved},
         {"Hurried clips save the moment they show", hurriedClipsSaveTheMomentTheyShow},
         {"a clip under the latest is saved before it", aClipUnderTheLatestIsSavedBeforeIt},

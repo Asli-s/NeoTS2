@@ -1085,7 +1085,6 @@ void LotSimulation::takeRooms(const content::Lot& lot) {
         if (!changed.contains(room)) {
             continue;
         }
-        const std::int16_t before = o->data[kRoomField];
         world_.updateRoom(*o);
         const ObjectType* type = code_.objectType(o->definition.guid());
         if (type == nullptr) {
@@ -1094,24 +1093,56 @@ void LotSimulation::takeRooms(const content::Lot& lot) {
         const SimObject* lead = o->data[kLeadTileField] > 0 ? world_.find(o->data[kLeadTileField]) : nullptr;
         const SimObject& flagsOf = lead != nullptr ? *lead : *o;
         const bool flaggedDoor = type->definition.field(objd::field::kType) == kDoorType && (flagsOf.data[kWallFlagsField] & kDoorWallFlags) != 0;
-        if (o->data[kRoomField] == before && !flaggedDoor) {
-            continue;
+        if (flaggedDoor || o->data[kRoomField] != o->checkedRoom) {
+            checkRoom(id);
         }
-        bool hasPortals = false;
-        const auto portalRooms = portalRoomsChanged(world_, code_, *o, &hasPortals);
-        if (hasPortals && !portalRooms) {
-            continue;
-        }
-        const auto* functions = code_.objectFunctions(*type);
-        if (functions == nullptr || kRoomChanged >= functions->size() || (*functions)[kRoomChanged].action == 0 ||
-            !vm_.hasTree(type->group, (*functions)[kRoomChanged].action)) {
-            continue;
-        }
-        const std::int16_t first = portalRooms ? (*portalRooms)[0] : o->data[kRoomField];
-        const std::int16_t second = portalRooms ? (*portalRooms)[1] : std::int16_t{-1};
-        const std::int16_t args[] = {first, second, 0, 0};
-        note(vm_.runEvent(*o, type->group, (*functions)[kRoomChanged].action, id, args, true), id);
     }
+    checkRooms();
+}
+
+// Objects get rooms in the middle of a move, and the game checks them as the move ends.
+void LotSimulation::checkRooms() {
+    constexpr std::size_t kRoomField = 0x1D;
+    // A Room Changed function that keeps moving objects would never end.
+    constexpr int kMostRounds = 16;
+    for (int round = 0; round < kMostRounds; ++round) {
+        const std::vector<std::int16_t> ids = world_.takeRoomsToCheck();
+        if (ids.empty()) {
+            return;
+        }
+        for (const std::int16_t id : ids) {
+            const SimObject* o = world_.find(id);
+            if (o != nullptr && o->data[kRoomField] != o->checkedRoom) {
+                checkRoom(id);
+            }
+        }
+    }
+}
+
+// An object with portals runs Room Changed only when the two rooms they join changed, and gets both. Any other
+// object gets its own room.
+void LotSimulation::checkRoom(std::int16_t id) {
+    constexpr std::size_t kRoomField = 0x1D;
+    constexpr std::uint16_t kRoomChanged = 7;  // OBJf entry
+    SimObject* o = world_.find(id);
+    if (o == nullptr) {
+        return;
+    }
+    o->checkedRoom = o->data[kRoomField];
+    const ObjectType* type = code_.objectType(o->definition.guid());
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || kRoomChanged >= functions->size() || (*functions)[kRoomChanged].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[kRoomChanged].action)) {
+        return;
+    }
+    bool hasPortals = false;
+    const auto portalRooms = portalRoomsChanged(world_, code_, *o, &hasPortals);
+    if (hasPortals && !portalRooms) {
+        return;
+    }
+    const std::int16_t first = portalRooms ? (*portalRooms)[0] : o->checkedRoom;
+    const std::int16_t second = portalRooms ? (*portalRooms)[1] : std::int16_t{-1};
+    runOwnFunction(id, kRoomChanged, {first, second, 0, 0}, true);
 }
 
 void LotSimulation::lotChanged(const content::Lot& lot) {
@@ -2417,29 +2448,34 @@ void LotSimulation::startObjects() {
     // tree doesn't exist is skipped without an error, as the game does (the Genie controller's Load
     // names one no pack ships).
     auto runFunction = [&](std::int16_t id, std::uint16_t entry) { runObjectFunction(id, entry); };
-    // Init and Reset after a reset, then the two placement fields Init may not set.
-    auto finishReset = [&](std::int16_t id) {
-        runFunction(id, kInit);
-        SimObject* me = world_.find(id);
-        if (const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr) {
-            finishSingleTileReset(*me, *type);
+    // Init and Reset after a reset, with the two placement fields Init may not set.
+    auto finishReset = [&](std::span<const std::int16_t> parts) {
+        for (const std::int16_t id : parts) {
+            runFunction(id, kInit);
+            SimObject* me = world_.find(id);
+            if (const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr) {
+                finishSingleTileReset(*me, *type);
+            }
         }
-        if (changed.contains(id)) {
-            runFunction(id, kReset);
+        for (const std::int16_t id : parts) {
+            if (changed.contains(id)) {
+                runFunction(id, kReset);
+            }
+            updateWallAdjacency(world_, code_, id, functionRunner(), true);
         }
-        updateWallAdjacency(world_, code_, id, functionRunner(), true);
     };
-    std::vector<std::int16_t> resetParts;  // of multi-tile objects
+    std::vector<std::vector<std::int16_t>> resetGroups;
     std::set<std::int16_t> resetLeads;
     const auto resetWholeObject = [&](const SimObject& object) {
         const std::int16_t lead = object.data[kLeadTileField];
         if (lead > 0 && !resetLeads.insert(lead).second) {
             return;
         }
+        auto& group = resetGroups.emplace_back();
         for (SimObject* part : partsOnLot(world_, code_, object)) {
             resetObject(*part, *code_.objectType(part->definition.guid()), code_);
             ++resets_;
-            resetParts.push_back(part->id);
+            group.push_back(part->id);
         }
     };
     const auto start = [&](std::int16_t id) {
@@ -2459,7 +2495,7 @@ void LotSimulation::startObjects() {
         } else {
             resetObject(*object, *type, code_);
             ++resets_;
-            finishReset(id);
+            finishReset({&id, 1});
         }
     };
     constexpr std::size_t kContainerField = 2;
@@ -2473,12 +2509,18 @@ void LotSimulation::startObjects() {
         // Objects a broken save has holding each other all go now.
         const auto end = ready.begin() == ids.begin() ? ids.end() : ready.begin();
         std::for_each(ids.begin(), end, start);
-        for (const std::int16_t id : std::exchange(resetParts, {})) {
-            finishReset(id);
+        for (const auto& parts : std::exchange(resetGroups, {})) {
+            finishReset(parts);
         }
         started.insert(ids.begin(), end);
         ids.erase(ids.begin(), end);
     }
+    world_.nextAfter(0, [&](const SimObject& o) {
+        ids.push_back(o.id);
+        return false;
+    });
+    std::ranges::for_each(ids, [this](std::int16_t id) { checkRoom(id); });
+    checkRooms();
     updateStepOvers();
     freeRemoved();
 }
@@ -2637,21 +2679,16 @@ std::vector<TileSpot> LotSimulation::leavingSpot(const std::vector<std::int16_t>
 
 void LotSimulation::cameToSpot(const std::vector<std::int16_t>& ids, const std::vector<TileSpot>& left) {
     settleSurroundings(world_, code_, ids, left, functionRunner());
+    checkRooms();
 }
 
 void LotSimulation::runPlacement(std::int16_t id) {
     constexpr std::uint16_t kPlacement = 9, kRoomChanged = 7;  // OBJf entries
     runObjectFunction(id, kPlacement);
-    SimObject* me = world_.find(id);
-    const auto rooms = me != nullptr ? portalRoomsChanged(world_, code_, *me) : std::nullopt;
-    const ObjectType* type = rooms ? code_.objectType(me->definition.guid()) : nullptr;
-    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
-    if (functions == nullptr || kRoomChanged >= functions->size() || (*functions)[kRoomChanged].action == 0 ||
-        !vm_.hasTree(type->group, (*functions)[kRoomChanged].action)) {
-        return;
+    const SimObject* me = world_.find(id);
+    if (const auto rooms = me != nullptr ? portalRoomsChanged(world_, code_, *me) : std::nullopt) {
+        runOwnFunction(id, kRoomChanged, {(*rooms)[0], (*rooms)[1], 0, 0}, true);
     }
-    const std::int16_t args[] = {(*rooms)[0], (*rooms)[1], 0, 0};
-    note(vm_.runEvent(*me, type->group, (*functions)[kRoomChanged].action, id, args, true), id);
 }
 
 std::optional<LotSimulation::SlotRedirect> LotSimulation::slotRedirection(std::int16_t object, std::int16_t held, std::int16_t lastSlot,
@@ -2816,7 +2853,7 @@ void LotSimulation::updateAfterRecolour(std::int16_t id) {
     (void)runOwnFunction(id, kUpdatedByDesignMode, {});
 }
 
-bool LotSimulation::runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args) {
+bool LotSimulation::runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args, bool keepTemps) {
     SimObject* me = world_.find(id);
     const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
     const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
@@ -2824,7 +2861,7 @@ bool LotSimulation::runOwnFunction(std::int16_t id, std::uint16_t entry, const s
         !vm_.hasTree(type->group, (*functions)[entry].action)) {
         return false;
     }
-    note(vm_.runEvent(*me, type->group, (*functions)[entry].action, id, args), id);
+    note(vm_.runEvent(*me, type->group, (*functions)[entry].action, id, args, keepTemps), id);
     return true;
 }
 
@@ -3475,6 +3512,7 @@ void LotSimulation::tick() {
         }
         stepObject(id);
         runTimers(id);
+        checkRooms();
         if (SimObject* o = world_.findIncludingRemoved(id); o != nullptr && o->removed && !o->destinations.empty()) {
             cleanUpDestinations(world_, *o, true);
         }
@@ -3647,6 +3685,7 @@ void LotSimulation::pausedPass() {
         }
         stepObject(id);
         runTimers(id);
+        checkRooms();
         if (SimObject* after = world_.findIncludingRemoved(id); after != nullptr && after->removed && !after->destinations.empty()) {
             cleanUpDestinations(world_, *after, true);
         }

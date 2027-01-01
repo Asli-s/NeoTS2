@@ -580,6 +580,8 @@ struct SimObject {
     // and when, on the world's clock. Animations it starts while still there hang from that bone.
     AnimationAnchor anchor;
     double anchoredAtMs = 0;
+    // The room at the last Room Changed check (OBJf 7), -1 before the first.
+    std::int16_t checkedRoom = -1;
     // The Animate Sim clip it last finished, while that fades out (see PlayingAnimation::blendsOut).
     // For an object, the clip Animate Object last replaced. An instant Animate Stop removes it.
     std::optional<PlayingAnimation> ending;
@@ -997,6 +999,8 @@ public:
     // so every move sets it again. A spot outside the room map leaves it as it was. What is in the object's
     // slots, and in theirs, comes along to its place, level and room.
     void updateRoom(SimObject& object);
+    // The objects to check for Room Changed (see SimObject::checkedRoom).
+    std::vector<std::int16_t> takeRoomsToCheck() { return std::exchange(roomsToCheck_, {}); }
     // Last in the tile's list, even when it was on that tile already.
     void putOnTile(SimObject& object, const Tile& tile) {
         object.tile = tile;
@@ -3997,6 +4001,7 @@ private:
     std::size_t removedCount_ = 0;
     std::size_t keptCount_ = 0;  // objects kept until the lot unloads
     std::vector<std::int16_t> newlyKept_;  // see takeNewlyKept
+    std::vector<std::int16_t> roomsToCheck_;  // see takeRoomsToCheck
     bool relationshipAdded_ = false;  // since the last purge
     std::set<std::int16_t> footprintChanges_, stepOverChanges_;
     void footprintChanged(std::int16_t id) {

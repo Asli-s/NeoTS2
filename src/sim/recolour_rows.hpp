@@ -38,7 +38,7 @@ std::string linkedMaterial(const std::string& material, const std::string& group
 // Puts material `change` on its mesh group of `object` (an empty group: the whole model). The
 // group's linked groups (a lamp's frame to its shade) take the same material under their own group
 // name. Unless `always`, a linked group showing a "NULL" material is left as it is. Change Material
-// passes true. What the Design tool and the Buy catalog pass is not known yet.
+// passes true, choosing a colour passes false.
 void putMaterial(World& world, SimObject& object, MaterialChange change, bool always);
 
 // Cuts a hole in a mesh group (see SimObject::holes), in place of the group's hole before.

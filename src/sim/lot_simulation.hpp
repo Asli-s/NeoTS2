@@ -403,7 +403,7 @@ private:
     const std::map<std::string, float>& floorCosts() const;
     float groundCost();
     const content::BuildingPrices* prices() const;
-    bool runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args);
+    bool runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args, bool keepTemps = false);
     bool snowLies() const;
     bool openSnowAt(int level, float x, float y) const;
     // Snow that comes or goes changes what the ground costs a route.
@@ -494,6 +494,8 @@ private:
     void freeRemoved();
     void forget(SimObject& sim, std::int16_t removed);
     void takeRooms(const content::Lot& lot);
+    void checkRooms();
+    void checkRoom(std::int16_t id);
     void stepObject(std::int16_t id);
     void updateStepOvers();
     void noticePeople(SimObject& sim);
