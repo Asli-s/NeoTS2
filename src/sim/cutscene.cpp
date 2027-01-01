@@ -49,6 +49,29 @@ void startClip(SimObject& object, const std::string& name, double startMs, float
     object.animation = std::move(clip);
 }
 
+// An object's clip of a scene is over once it has played. The object keeps its last pose until another
+// clip moves it, and a clip it was playing before the scene goes on.
+void dropPlayedClips(World& world, double nowMs) {
+    std::erase_if(world.cutsceneClips(), [&](std::int16_t id) {
+        SimObject* object = world.find(id);
+        if (object == nullptr || object->isPerson() || !object->animation || object->animation->layer != kActorLayer) {
+            return true;
+        }
+        if (!object->animation->finished(nowMs)) {
+            return false;
+        }
+        if (object->ending && !object->ending->finished(nowMs)) {
+            object->loseClip(object->animation);
+            object->animation = std::move(object->ending);
+            object->ending.reset();
+        } else {
+            object->loseClip(object->ending);
+            object->loseClip(object->animation);
+        }
+        return true;
+    });
+}
+
 } // namespace
 
 bool Cutscene::has(std::int16_t object) const {
@@ -67,6 +90,7 @@ bool Cutscene::hides(const SimObject& object) const {
 
 void stepCutscene(World& world, double nowMs) {
     if (!world.cutscene()) {
+        dropPlayedClips(world, nowMs);
         return;
     }
     Cutscene& cutscene = *world.cutscene();
@@ -107,12 +131,16 @@ void endCutscene(World& world) {
     const std::vector<Cutscene::Actor> actors = std::move(world.cutscene()->actors);
     world.cutscene().reset();
     for (const auto& actor : actors) {
+        if (!actor.created) {
+            world.cutsceneClips().push_back(actor.object);
+        }
         SimObject* prop = actor.created ? world.find(actor.object) : nullptr;
         // A freed id may have gone to another object.
         if (prop != nullptr && prop->definition.guid() == kCutsceneProp) {
             world.remove(*prop);
         }
     }
+    dropPlayedClips(world, world.clockMs());
 }
 
 } // namespace ts2::sim

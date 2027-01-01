@@ -3262,6 +3262,8 @@ public:
     // The cutscene loaded or playing now.
     std::optional<Cutscene>& cutscene() { return cutscene_; }
     const std::optional<Cutscene>& cutscene() const { return cutscene_; }
+    // Objects still playing their clip of a scene that is over.
+    std::vector<std::int16_t>& cutsceneClips() { return cutsceneClips_; }
     std::uint32_t nextCutsceneNumber() { return ++cutscenes_; }
 
     // How long animations last. Without it, animations end as soon as they start.
@@ -3798,6 +3800,7 @@ private:
     CutsceneScenes cutsceneScenes_;
     std::function<WantText(const swaf::Want&)> wantTexts_;
     std::optional<Cutscene> cutscene_;
+    std::vector<std::int16_t> cutsceneClips_;
     std::uint32_t cutscenes_ = 0;
     AnimationLengths animationLengths_;
     AnimationCarries animationCarries_;

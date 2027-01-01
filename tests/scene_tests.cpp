@@ -3734,6 +3734,20 @@ void clipsWeighMorphs() {
     CHECK(std::abs(weights[0] - 0.75f) < 1e-6f);
     ts2::scene::mixMorphWeights(mesh, {}, weights);
     CHECK(std::abs(weights[0] - 0.75f) < 1e-6f);
+    const auto closed = clipWith("*", "y_nose", 0.0f);
+    std::vector<LayeredClip> opened(2);
+    opened[0].animation = lower.get();
+    opened[0].keptOnly = true;
+    opened[1].animation = closed.get();
+    ts2::scene::mixMorphWeights(mesh, opened, weights);
+    CHECK(weights[0] == 0);
+    ts2::scene::mixMorphWeights(mesh, std::span(opened).first(1), weights);
+    CHECK(weights[0] == 1);
+    opened[0].animation = closed.get();
+    opened[1].animation = lower.get();
+    opened[1].layer = -3;
+    ts2::scene::mixMorphWeights(mesh, opened, weights);
+    CHECK(weights[0] == 0);
     // Bound once per mesh and clip, with the same weights, and again for another mesh at that index.
     ts2::scene::MorphBindings bindings;
     std::vector<float> cached;

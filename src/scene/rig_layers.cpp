@@ -637,8 +637,11 @@ void holdMorphs(const Mesh& mesh, std::span<const cobject::SavedBlend> held, std
 void mixMorphWeights(const Mesh& mesh, std::span<const LayeredClip> clips, std::vector<float>& weights, MorphBindings* bindings,
                      int meshIndex) {
     weights.resize(mesh.morphs.size(), 0.0f);
-    thread_local std::vector<std::vector<MixPart>> parts;
+    thread_local std::vector<std::vector<MixPart>> parts, kept;
+    thread_local std::vector<char> moved;  // by a clip that isn't a pose left below the others
     parts.assign(mesh.morphs.size(), {});
+    kept.assign(mesh.morphs.size(), {});
+    moved.assign(mesh.morphs.size(), 0);
     std::vector<MorphBindings::Binding> local;
     for (const auto& clip : clips) {
         const auto& shared = clip.animation != nullptr ? clip.animation->animation : nullptr;
@@ -664,12 +667,16 @@ void mixMorphWeights(const Mesh& mesh, std::span<const LayeredClip> clips, std::
             }
             const float v = channelValue(shared->morphTargets[b.target].channels[b.channel], 0, clip.ms);
             if (std::isfinite(v)) {
-                parts[b.morph].push_back({clip.layer, clip.weight, v});
+                (clip.keptOnly ? kept : parts)[b.morph].push_back({clip.layer, clip.weight, v});
+                if (!clip.keptOnly && clip.layer >= 0) {
+                    moved[b.morph] = 1;
+                }
             }
         }
     }
     for (std::size_t m = 0; m < parts.size(); ++m) {
-        if (const auto mixed = parts[m].empty() ? std::nullopt : mixLayered(parts[m])) {
+        auto& counted = moved[m] == 0 && !kept[m].empty() ? kept[m] : parts[m];
+        if (const auto mixed = counted.empty() ? std::nullopt : mixLayered(counted)) {
             weights[m] = *mixed;
         }
     }

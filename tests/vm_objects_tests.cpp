@@ -5734,6 +5734,44 @@ void cinematicChecksItsActorsAndStartsNone() {
     CHECK(run(owner::kTemp, 0).reason == "could not find object reference");
 }
 
+void anObjectsSceneClipIsOverOnceItHasPlayed() {
+    using namespace ts2::sim;
+    World world;
+    SimObject& bed = world.create(kObjectGroup, typed(kChairGuid));
+    SimObject& door = world.create(kObjectGroup, typed(kChairGuid));
+    const auto clip = [&](const char* name, float length, int layer) {
+        PlayingAnimation a;
+        a.name = name;
+        a.startMs = world.clockMs();
+        a.lengthMs = length;
+        a.layer = layer;
+        return a;
+    };
+    const auto playScene = [&] {
+        Cutscene scene;
+        scene.actors.resize(2);
+        scene.actors[0].object = bed.id;
+        scene.actors[1].object = door.id;
+        world.cutscene() = std::move(scene);
+        world.advanceClock(100);
+        endCutscene(world);
+    };
+    bed.ending = clip("made", 20, 0);
+    bed.animation = clip("playInBed", 50, 5);
+    door.animation = clip("open", 50, 2);
+    playScene();
+    CHECK(!world.cutscene() && !bed.animation && !bed.ending && door.animation);
+    CHECK(bed.goneClips.size() == 2 && bed.goneClips.back().name == "playInBed");
+
+    bed.ending = clip("spin", 5000, 0);
+    bed.animation = clip("playInBed", 500, 5);
+    playScene();
+    CHECK(bed.animation && bed.animation->name == "playInBed");
+    world.advanceClock(500);
+    stepCutscene(world, world.clockMs());
+    CHECK(bed.animation && bed.animation->name == "spin" && !bed.ending && world.cutsceneClips().empty());
+}
+
 // A cutscene loads with its actors, waits for the first of them to animate, makes and animates its
 // props, and takes them away when the camera's animation is over. Dialogs wait meanwhile.
 void cutscenePlaysFromItsFirstAnimationToItsCamerasEnd() {
@@ -10610,6 +10648,7 @@ std::vector<Test> vmObjectTests() {
         {"Effect Stop/Start names a Sim's bone from the template person", effectStopStartNamesASimsBoneFromTheTemplatePerson},
         {"Cinematic checks its actors and starts none", cinematicChecksItsActorsAndStartsNone},
         {"a cutscene plays from its first animation to its camera's end", cutscenePlaysFromItsFirstAnimationToItsCamerasEnd},
+        {"an object's scene clip is over once it has played", anObjectsSceneClipIsOverOnceItHasPlayed},
         {"RayTrace rules judge the hits", rayTraceRulesJudgeTheHits},
         {"RayTrace asks the scene and writes temp 0", rayTraceAsksTheSceneAndWritesTemp0},
         {"dialogs answer as the game does headless", dialogsAnswerAsTheGameDoesHeadless},

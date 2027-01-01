@@ -43,7 +43,8 @@ struct LayeredClip {
     // see Actor::Clip::frozen). It moves every joint and has no limbs of its own.
     const std::vector<HeldJoint>* pose = nullptr;
     // A finished clip's last pose, which the game keeps until another clip moves the joint. It moves
-    // only places and turns no other clip moves, at full weight. Its added channels and limbs are ignored.
+    // only places, turns and morphs no other clip moves, at full weight, and goes before poses on layers
+    // below 0. Its added channels and limbs are ignored.
     bool keptOnly = false;
 };
 
