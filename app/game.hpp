@@ -1410,6 +1410,8 @@ private:
     // Gives the panels the mouse, and the window clicked if any.
     std::optional<int> clickAt(int x, int y);
     void cameraDrag(const ts2::platform::Event& e, float x, float y);
+    bool selectPressedSim(const ts2::platform::Event& e, float x, float y);
+    void centreOnClicked(float x, float y);
     void endCameraDrag();
     void updateLot(std::uint64_t now);
     // The parts of updateLot, in order. `shown` is the lot's instances shown this frame.
@@ -3520,6 +3522,7 @@ private:
     bool pausedBeforeOptions_ = false, pausedBeforeRewards_ = false;
     float downX_ = 0, downY_ = 0;
     std::optional<std::array<float, 2>> dragFrom_;  // where a camera drag (right button) started
+    bool dragMoved_ = false;          // it went past the 8 pixels, so its release is no click
     int pressMark_ = -1;              // the square at that point
     // A middle-button turn of the camera: where it started in the window, and the picture there.
     std::optional<std::array<float, 2>> turnFrom_;

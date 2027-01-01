@@ -1080,6 +1080,20 @@ void LotUi::showTracked(std::int16_t sim) {
     }
 }
 
+bool LotUi::portraitAt(int x, int y) {
+    const int holder = live_ >= 0 ? screen_.find(shownPanel(), kPortraitHolder) : -1;
+    if (holder < 0 || portraitShown_ <= 0) {
+        return false;
+    }
+    for (int window = screen_.mouseWindow(x, y); window >= 0; window = screen_.parent(window)) {
+        if (window == holder) {
+            clickedSim_ = static_cast<std::int16_t>(portraitShown_);
+            return true;
+        }
+    }
+    return false;
+}
+
 LotUi::Action LotUi::rightClicked(int window, LotLife& life, bool ctrl) {
     if (ctrl) {
         for (const CatalogGrid* grid : {&buyPanel_.grid(), &buildPanel_.grid()}) {

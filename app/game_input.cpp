@@ -12,6 +12,7 @@
 
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
+#include "sim/selection.hpp"
 #include "sim/sim_cheats.hpp"
 #include "sim/want_refill.hpp"
 #include "platform/platform.hpp"
@@ -468,6 +469,7 @@ void Game::cameraDrag(const pf::Event& e, float x, float y) {
     }
     if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Right && !pieMenu_.isOpen() && !screen_.over(ux, uy)) {
         dragFrom_ = {x, y};
+        dragMoved_ = false;
         screen_.remove(pressMark_);
         pressMark_ = screen_.load(kUiScripts, kPressMark, 0, 0);
         screen_.setPassive(pressMark_);
@@ -478,10 +480,14 @@ void Game::cameraDrag(const pf::Event& e, float x, float y) {
         screen_.remove(pressMark_);
         pressMark_ = -1;
         hoverAt_ = {x, y};  // the live cursor again, for what is under the mouse now
+        if (inLot_ && !dragMoved_) {
+            centreOnClicked(x, y);
+        }
     } else if (e.type == pf::Event::Type::MouseMotion && dragFrom_) {
         const float dx = x - (*dragFrom_)[0], dy = y - (*dragFrom_)[1];
         // Even a move within the 8 pixels ends tracking.
         const bool dragging = std::max(std::abs(dx), std::abs(dy)) > 8;
+        dragMoved_ = dragMoved_ || dragging;
         orbit_.scrollBy(dragging ? dx * 0.25f : 0.0f, dragging ? dy * 0.25f : 0.0f, width_, height_);
         if (dragging) {
             cursors_.showDragArrow(-std::atan2(dy, dx));
@@ -489,6 +495,39 @@ void Game::cameraDrag(const pf::Event& e, float x, float y) {
             cursors_.show(inLot_ ? liveCursor_ : hoodCursor_);
         }
     }
+}
+
+// A right press on a Sim in Live mode selects it when the player can, and never drags the camera.
+bool Game::selectPressedSim(const pf::Event& e, float x, float y) {
+    const auto [ux, uy] = toUi(x, y);
+    if (e.type != pf::Event::Type::MouseDown || e.button != pf::MouseButton::Right || e.shift || e.ctrl || e.alt || !lotLife_ || !lotUi_.liveMode() ||
+        pieMenu_.isOpen() || screen_.over(ux, uy)) {
+        return false;
+    }
+    const auto hit = lotPicker_.pick(lot_, lotVisible_, orbit_.camera().eye, screenRay(orbit_.camera(), width_, height_, x, y), &lotPose_);
+    if (!hit || !lotLife_->isSim(hit->object)) {
+        return false;
+    }
+    const auto id = static_cast<std::int16_t>(hit->object);
+    if (const auto* sim = lotLife_->simulation().world().find(id); sim != nullptr && ts2::sim::isSelectable(*sim) && !ts2::sim::passedOver(*sim)) {
+        lotLife_->select(id);
+    }
+    return true;
+}
+
+// Brings the camera to the object under a right click, or to the point hit on anything else.
+void Game::centreOnClicked(float x, float y) {
+    const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
+    const auto& eye = orbit_.camera().eye;
+    const auto hit = lotPicker_.pick(lot_, lotVisible_, eye, ray, &lotPose_);
+    if (!hit) {
+        return;
+    }
+    std::optional<std::array<float, 3>> at;
+    if (lotLife_ && hit->object != 0) {
+        at = lotLife_->isSim(hit->object) ? simRoot(static_cast<std::int16_t>(hit->object)) : lotLife_->handScenePoint(hit->object, lot_);
+    }
+    orbit_.centreOn(at ? *at : std::array<float, 3>{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance});
 }
 
 void Game::endCameraDrag() {
@@ -1309,6 +1348,11 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     }
     if (e.type != pf::Event::Type::MouseMotion && e.button == pf::MouseButton::Left && lotLife_) {
         lotUi_.mouseButton(ix, iy, e.type == pf::Event::Type::MouseDown, *lotLife_);
+    }
+    if (e.type == pf::Event::Type::MouseDown && lotLife_ && (e.button == pf::MouseButton::Left || e.button == pf::MouseButton::Right) &&
+        lotUi_.portraitAt(ix, iy)) {
+        lotAction(e.button == pf::MouseButton::Left ? app::LotUi::Action::SelectSim : app::LotUi::Action::TrackSim);
+        return;
     }
     if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Right && lotLife_) {
         if (const auto button = screen_.buttonAt(ix, iy)) {
@@ -2210,7 +2254,7 @@ void Game::mouseEvent(const pf::Event& e) {
         return;
     }
     if (inLot_) {
-        if (!dialogOpen()) {
+        if (!dialogOpen() && !selectPressedSim(e, x, y)) {
             cameraDrag(e, x, y);
         }
         lotMouse(e, x, y);

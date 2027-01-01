@@ -198,6 +198,8 @@ public:
     // off, on a Sim's thumbnail it asks to track the Sim. With `ctrl` held on a catalog item, its
     // picture is drawn again.
     Action rightClicked(int window, LotLife& life, bool ctrl);
+    // Whether the live panel's portrait is at a point. Its Sim is then the one clicked (clickedSim).
+    bool portraitAt(int x, int y);
     // Marks the Sim the camera tracks (0: none) with a star on its thumbnail, and on the live
     // panel's portrait while it is the selected Sim.
     void showTracked(std::int16_t sim);
