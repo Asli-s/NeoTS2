@@ -35,12 +35,12 @@ void addEntry(std::map<std::uint32_t, NeighborhoodObjectType>& out, std::span<co
         if (guid == p.end() || guid->second.empty()) {
             return;
         }
-        const auto flag = [&](const char* key, bool missing) {
+        const auto flag = [&](const char* key) {
             const auto it = p.find(key);
-            return it == p.end() || it->second.empty() ? missing : it->second != "0" && it->second != "false";
+            return it != p.end() && !it->second.empty() && it->second != "0" && it->second != "false";
         };
-        out[static_cast<std::uint32_t>(std::stoul(guid->second))] = {p["modelname"], p["sort"], flag("allowedinlot", true), flag("removeonlotplop", false),
-                                                                     flag("allowedonroad", false), propset::number(p, "placementsurface")};
+        out[static_cast<std::uint32_t>(std::stoul(guid->second))] = {p["modelname"], p["sort"], flag("allowedinlot"), flag("removeonlotplop"),
+                                                                     flag("allowedonroad"), propset::number(p, "placementsurface")};
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("neighborhood objects: a broken catalog entry is left out: ") + ex.what());
     }

@@ -13,6 +13,7 @@
 #include "formats/image.hpp"
 #include "formats/png_encode.hpp"
 #include "formats/qfs.hpp"
+#include "formats/resource_types.hpp"
 #include "formats/str.hpp"
 #include "paths/names.hpp"
 #include "sim/hood_first_load.hpp"
@@ -34,11 +35,11 @@ namespace {
 constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
 constexpr int kOkButton = 2;
 
-// Whether a lot has nothing to move: it was never opened since it was placed, so its package is empty.
-// The original refuses empty lots. Not known yet: whether it also refuses one opened and left bare.
+// Whether a lot was never opened since it was placed, so its package has no world record. A lot opened
+// and left bare can move.
 bool emptyLot(const std::filesystem::path& file) {
     try {
-        return readPackage(file).resources.empty();
+        return std::ranges::none_of(readPackage(file).resources, [](const auto& r) { return r.key.type == ts2::types::kWorldDatabase; });
     } catch (const std::exception&) {
         return true;
     }

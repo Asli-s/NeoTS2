@@ -12,14 +12,13 @@ namespace ts2::content {
 // An entry of the neighborhood object catalog: the model it shows ("<model>_cres"), its catalog
 // section ("flora", "stone", "landmark", "effects", "misc"), and how a lot placed over it treats it:
 // whether it may stand on a lot ("allowedinlot") and whether placing a lot takes it away
-// ("removeonlotplop"). Every shipped entry has both. An entry without them is taken as allowed and
-// kept, as the game's default is not known yet. The decorations bin's tool also reads whether it may
+// ("removeonlotplop"), both no when missing. The decorations bin's tool also reads whether it may
 // stand on a road ("allowedonroad", no when missing) and the ground it needs ("placementsurface":
-// 0 land, 1 water, 2 either, taken as 0 when missing, as the game's default is not known yet).
+// 0 land, 1 water, 2 either). The game leaves a missing surface unset, and here it is land.
 struct NeighborhoodObjectType {
     std::string model;
     std::string sort;
-    bool allowedOnLot = true;
+    bool allowedOnLot = false;
     bool removedByLot = false;
     bool allowedOnRoad = false;
     std::uint32_t surface = 0;

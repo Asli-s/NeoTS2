@@ -2392,12 +2392,14 @@ void allScriptFunctionsAreThere() {
 
 // nWorld.HasSolidFloor: whether the point's quarter of its tile (split along both diagonals) has a
 // floor pattern. Off the grid or without floors, no. HasSolidGround is the same above the ground
-// storey, which is always solid.
+// storey, which needs no pattern. Both are false where the surface is cut out.
 void hasSolidFloorReadsTheFloorQuarter() {
     auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
     runtime->load({}, {compileScript("Floor", R"(
         SetTemp(0, (nWorld.HasSolidFloor(3, 4, 0) and 1 or 0) + (nWorld.HasSolidFloor(3.9, 4.5, 0) and 10 or 0) +
                    (nWorld.HasSolidFloor(3.5, 4.9, 0) and 100 or 0) + (nWorld.HasSolidFloor(99, 4, 0) and 1000 or 0))
+        SetTemp(3, (nWorld.HasSolidGround(8, 4, 0) and 1 or 0) + (nWorld.HasSolidGround(9, 4, 0) and 10 or 0) +
+                   (nWorld.HasSolidFloor(8, 4, 1) and 100 or 0))
         SetTemp(2, (nWorld.HasSolidGround(3, 4, 0) and 1 or 0) + (nWorld.HasSolidGround(3.9, 4.5, 1) and 10 or 0) +
                    (nWorld.HasSolidGround(3, 4, 1) and 100 or 0) + (nWorld.HasSolidGround(-1, 4, 0) and 1000 or 0))
         local x, y, level = nWorld.GetObjectTile(GetStackObjectId())
@@ -2413,9 +2415,11 @@ void hasSolidFloorReadsTheFloorQuarter() {
     ts2::sim::World world;
     world.setScripts(runtime);
     world.setFloorPattern([](int level, int x, int y, int quarter) -> std::optional<std::uint16_t> {
+        if (level == 1 && x == 8) return std::uint16_t{7};
         if ((level != 0 && level != 1) || x != 3 || y != 4) return std::nullopt;
         return quarter == 0 ? std::uint16_t{0} : quarter == 2 ? std::uint16_t{7} : std::uint16_t{0};
     });
+    world.setSurface([](int, int x, int, int) { return x != 8; });
     auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
     auto& other = world.create(kObjectGroup, typed(kChairGuid));
     auto& hidden = world.create(kObjectGroup, typed(kChairGuid));
@@ -2427,7 +2431,7 @@ void hasSolidFloorReadsTheFloorQuarter() {
     object.thread.stackObjectId = other.id;
     Vm vm(code, {}, &world);
     CHECK(vm.run(object, 0x1000).outcome == Outcome::True && object.thread.temps[0] == 10);
-    CHECK(object.thread.temps[1] == 200 + object.id && object.thread.temps[2] == 11);
+    CHECK(object.thread.temps[1] == 200 + object.id && object.thread.temps[2] == 11 && object.thread.temps[3] == 10);
 }
 
 // CachedPerson:isQueuedObjAdvertisingForX: true when an interaction in the Sim's queue advertises the

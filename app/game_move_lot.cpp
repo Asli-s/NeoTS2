@@ -56,8 +56,7 @@ std::vector<std::uint8_t> readFile(const std::filesystem::path& path) {
 
 } // namespace
 
-// An object the catalog doesn't list may stand on a lot, as in the game. Whether placing a lot takes
-// it away is not known yet, and it stays.
+// An object the catalog doesn't list may stand on a lot, and placing a lot over it leaves it.
 ts2::sim::CatalogRules catalogRules(const std::map<std::uint32_t, ts2::content::NeighborhoodObjectType>& types) {
     ts2::sim::CatalogRules rules;
     rules.allowedOnLot = [&types](std::uint32_t guid) {

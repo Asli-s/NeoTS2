@@ -1021,6 +1021,11 @@ public:
     using FloorPattern = std::function<std::optional<std::uint16_t>(int level, int x, int y, int quarter)>;
     void setFloorPattern(FloorPattern f) { floorPattern_ = std::move(f); }
     const FloorPattern& floorPattern() const { return floorPattern_; }
+    // Whether a quarter has a surface to stand on: no pool or sunken pond, and above the ground a level tile.
+    // Levels and quarters are as for the floor pattern. Unset for worlds not built from a lot.
+    using Surface = std::function<bool(int level, int x, int y, int quarter)>;
+    void setSurface(Surface f) { surface_ = std::move(f); }
+    const Surface& surface() const { return surface_; }
     // Whether the lot's locked-tile grid marks tile (x, y) of `level` (from 0, as scripts give it),
     // none off the grid. Set by the simulation from the lot. Unset for worlds not built from a lot.
     using LockedTile = std::function<std::optional<bool>(int level, int x, int y)>;
@@ -3932,6 +3937,7 @@ private:
     RayQuery rayQuery_;
     CameraPoint cameraPoint_;
     FloorPattern floorPattern_;
+    Surface surface_;
     LockedTile lockedTile_;
     PlatformRegion platformRegion_;
     std::vector<RoundedPoolCorner> roundedPoolCorners_;

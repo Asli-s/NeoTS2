@@ -1046,6 +1046,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         });
     }
     placementGround_.emplace(lot);
+    world_.setSurface([this](int level, int x, int y, int quarter) { return !placementGround_ || placementGround_->surfaceAt(level, x, y, quarter); });
     // Nothing hangs on a wall whose style the catalog doesn't have.
     placementWalls_.emplace(lot, [this](std::uint32_t style) {
         const auto found = buildScripts_.wallStyles.find(style);
@@ -1060,7 +1061,6 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
 // door whose lead has data 0x0D bit 0x10 or 0x40, runs Room Changed (OBJf 7).
 void LotSimulation::takeRooms(const content::Lot& lot) {
     constexpr std::size_t kRoomField = 0x1D;
-    constexpr std::uint16_t kRoomChanged = 7;  // OBJf entry
     constexpr int kDoorType = 8;
     constexpr std::size_t kWallFlagsField = 0x0D;
     constexpr std::int16_t kDoorWallFlags = 0x50;

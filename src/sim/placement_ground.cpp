@@ -94,6 +94,16 @@ bool PlacementGround::floorTest(const Tile& t, bool all, bool surface, unsigned 
     return true;
 }
 
+bool PlacementGround::surfaceAt(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const {
+    const std::int32_t g = level - firstLevel_;
+    if (quarter < 0 || quarter >= 4 || !surfaces_ || !surfaces_->contains(g, x, y)) {
+        return false;
+    }
+    const auto cell = surfaces_->at(g, x, y);
+    const auto i = static_cast<std::size_t>(quarter);
+    return i < cell.size() && cell[i] != 0 && (level == 0 || flat({x, y, level}));
+}
+
 bool PlacementGround::solidFloor(const Tile& t, bool all, bool surface, unsigned quarters) const {
     return t.level == 0 || floorTest(t, all, surface, quarters);
 }

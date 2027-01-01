@@ -29,12 +29,19 @@ std::optional<QuarterTile> quarterTileArg(lua_State* L) {
     return QuarterTile{static_cast<int>(x), static_cast<int>(y), level, World::pointQuarter(x - std::floor(x), y - std::floor(y))};
 }
 
+// Whether nothing is cut out of the floor or the ground at a script's point (x, y): no pool, and above the
+// ground a level tile.
+bool uncutAt(lua_State* L, const World& world, const QuarterTile& at) {
+    if (world.surface() && !world.surface()(at.level, at.x, at.y, at.quarter)) {
+        return false;
+    }
+    return at.level != 0 || !world.inPoolWater(0, lua_tonumber(L, 1), lua_tonumber(L, 2));
+}
+
 } // namespace
 
 // nWorld.HasSolidFloor(x, y, level): whether the quarter of the tile the point lies in has a floor
-// pattern, which is what the game asks first. Not done yet: the game's deck test when there is no
-// pattern, its flat-ground test above the ground, the ground's terrain test and the second
-// per-quarter grid it checks last.
+// pattern with nothing cut out of it (see uncutAt).
 int hasSolidFloor(lua_State* L) {
     const ScriptCall& c = call(L);
     const auto at = quarterTileArg(L);
@@ -43,16 +50,17 @@ int hasSolidFloor(lua_State* L) {
         return 1;
     }
     const auto pattern = c.world->floorPattern()(at->level, at->x, at->y, at->quarter);
-    lua_pushboolean(L, pattern.has_value() && *pattern != 0);
+    lua_pushboolean(L, pattern.has_value() && *pattern != 0 && uncutAt(L, *c.world, *at));
     return 1;
 }
 
-// nWorld.HasSolidGround(x, y, level): as HasSolidFloor, except that the ground storey (level 0) is
-// always solid. Off any lot, no.
+// nWorld.HasSolidGround(x, y, level): as HasSolidFloor, except that the ground storey (level 0) needs no
+// floor pattern. Rain puddles ask it, so none lies over a pool. Off any lot, no.
 int hasSolidGround(lua_State* L) {
+    const ScriptCall& c = call(L);
     const auto at = quarterTileArg(L);
     if (at && at->level == 0) {
-        lua_pushboolean(L, true);
+        lua_pushboolean(L, c.world == nullptr || uncutAt(L, *c.world, *at));
         return 1;
     }
     return hasSolidFloor(L);

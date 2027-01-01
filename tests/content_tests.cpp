@@ -1324,6 +1324,7 @@ void downloadsAddNeighborhoodDecorations() {
     const auto types = ts2::content::neighborhoodObjectTypes({});
     const auto dutch = types.find(0x7AC2A2D1);
     CHECK(dutch != types.end() && dutch->second.model == "##0x1C050000!dutch01-neighborhoodbuildingres1" && dutch->second.sort == "landmark");
+    CHECK(!dutch->second.allowedOnLot && !dutch->second.removedByLot && !dutch->second.allowedOnRoad);
     CHECK(types.contains(0x2DB0CF51));
 
     ts2::content::useDownloads({});
