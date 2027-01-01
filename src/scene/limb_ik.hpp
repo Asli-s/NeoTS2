@@ -18,6 +18,8 @@ struct Rig;
 std::array<float, 4> turnOf(const Transform& t);
 // From turn `a` toward `b` by `t` (0 to 1), the short way round.
 std::array<float, 4> turnToward(const std::array<float, 4>& a, const std::array<float, 4>& b, float t);
+// `q` at unit length, `otherwise` when it has next to no length.
+std::array<float, 4> unitTurn(const std::array<float, 4>& q, const std::array<float, 4>& otherwise);
 
 // A limb an animation reaches with IK, as the game's 7DOF strategy solves it: a leg (thigh, calf,
 // foot) or an arm (upper arm, bicep, forearm, wrist, hand). Its target and pole are the animation's
@@ -36,13 +38,15 @@ struct LimbTarget {
     // The axes a clip's own heading turns the position and the first turn about (see LimbSource::turn),
     // -1: none. The extra turn after it isn't turned, as in the game.
     int positionTurnAxis = -1, rotationTurnAxis = -1;
+    float fit = 1;  // sizes the position to the Sim's body (see bindHeads)
 };
 
 struct LimbChain {
-    std::vector<int> joints;  // rig nodes from the limb's start to its end: 3 or 5
+    std::vector<int> joints;  // rig nodes from the limb's start to its end: 3 or 5, for a head 2
     std::vector<LimbTarget> targets;
     int pole = -1, poleFrame = -1;
     int poleAxis = -1, poleTurnAxis = -1;  // as LimbTarget::positionAxis and positionTurnAxis
+    float poleFit = 1;                     // as LimbTarget::fit
     // How much the limb follows its targets rather than the animation's own turns of its joints
     // (a scalar channel, none: fully).
     int weight = -1;
@@ -51,6 +55,11 @@ struct LimbChain {
 // The animation's limb chains on this rig. Chains it can't solve are left out. Mirrored, each chain
 // moves the limb on the other side and reaches for its targets reflected (see RigAnimation).
 std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animation, bool mirrored = false);
+
+// The animation's head aim on this rig, with the joints head and head_grip: one at most, none for pets.
+// A target or pole without a bone turns with the clip about z and mirrors across x. One in a bone's space
+// never turns with the clip. In a walk, points without a bone are sized from the clip's body to the Sim's.
+std::vector<LimbChain> bindHeads(const Rig& rig, const anim::Animation& animation, bool mirrored = false);
 
 // An animation whose limbs reach for its targets, at `ms`, playing with `clipWeight` (its fades) on
 // `layer`, started at `start` (later ones cover earlier ones on a layer). Limbs with additive targets
@@ -111,6 +120,21 @@ float solvedShare(float ikWeight, float turns);
 // `shares` gives per rig node the solved turn's share (solvedShare) over `local`'s, null for all of it.
 void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector<Transform>& local, std::vector<Transform>& world,
                 const std::vector<float>* shares = nullptr);
+
+// Where a chain reaches, in the rig's space.
+struct Reach {
+    std::array<float, 3> target{}, pole{};
+};
+// A reach that isn't a clip's: a Look At's, which shares the head's chain with the clips.
+struct LayeredReach {
+    Reach at;
+    int layer = 0;
+    float weight = 0;
+};
+// The one point the chain of `joints` reaches for, mixed from the sources' chains and `extra` as a
+// limb's is. None while the target or the pole has no weight.
+std::optional<Reach> mixedReach(const Rig& rig, std::span<const LimbSource> sources, std::span<const int> joints,
+                                const std::vector<Transform>& world, const LayeredReach* extra = nullptr);
 
 inline void solveLimbs(const Rig& rig, const anim::Animation& animation, const std::vector<LimbChain>& limbs, float ms,
                        std::vector<Transform>& local, std::vector<Transform>& world, const std::vector<float>* shares = nullptr) {

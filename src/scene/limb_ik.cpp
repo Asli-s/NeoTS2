@@ -2,6 +2,7 @@
 
 #include "formats/hash.hpp"
 #include "scene/assets.hpp"
+#include "scene/look_at.hpp"
 #include "scene/rig.hpp"
 
 #include <algorithm>
@@ -128,6 +129,11 @@ Mat sampleRotation(const anim::Animation& a, int channel, float ms, int axis, in
 
 std::array<float, 4> turnToward(const std::array<float, 4>& a, const std::array<float, 4>& b, float t) { return slerp(a, b, t); }
 
+std::array<float, 4> unitTurn(const std::array<float, 4>& q, const std::array<float, 4>& otherwise) {
+    const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    return length > 1e-6f ? std::array<float, 4>{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : otherwise;
+}
+
 // A limb whose target positions are additive channels: its whole chain only adds to the others.
 bool isAdditive(const anim::Animation& a, const LimbChain& limb) {
     return !limb.targets.empty() && std::all_of(limb.targets.begin(), limb.targets.end(), [&](const LimbTarget& t) {
@@ -139,7 +145,7 @@ float limbWeightAt(const anim::Animation& a, int channel, float ms) { return wei
 
 LimbFloor limbFloor(const anim::Animation& a, const LimbChain& limb, std::size_t joint, float ms) {
     const float weight = weightAt(a, limb.weight, ms);
-    const bool placing = joint < (limb.joints.size() == 3 ? 2u : 3u);
+    const bool placing = joint < (limb.joints.size() == 5 ? 3u : limb.joints.size() - 1);
     LimbFloor floor;
     for (const auto& t : limb.targets) {
         if (placing ? t.position >= 0 : t.rotation >= 0) {
@@ -280,6 +286,170 @@ void addOffsets(const std::vector<Transform>& world, const anim::Animation& a, c
     }
 }
 
+// A chain's entries and what its additive channels add on top.
+struct Outlets {
+    std::vector<OutletEntry> positions, poles, rotations;
+    Vec addedTarget{0, 0, 0}, addedPole{0, 0, 0};
+    Quat addedTurn{0, 0, 0, 1};
+
+    void clear() {
+        positions.clear();
+        poles.clear();
+        rotations.clear();
+        addedTarget = addedPole = {0, 0, 0};
+        addedTurn = {0, 0, 0, 1};
+    }
+};
+
+// The entry of a reach that isn't a clip's (see LayeredReach).
+constexpr std::size_t kNoSource = static_cast<std::size_t>(-1);
+
+// Each clip's targets and poles for the chain of `joints`, as entries of its three mixes (target
+// position, pole and orientation), each weighted by the clip's fade, the limb's weight in that
+// clip and, but for the pole, the target's own. A clip without positions (a grasp holding the
+// hand to an object) takes no part in where the limb reaches.
+// Additive channels (see anim::Channel::additive) are added on top instead, by their clip's weight.
+void gatherOutlets(std::span<const LimbSource> sources, std::span<const int> joints, const std::vector<Transform>& world,
+                   const LayeredReach* extra, Outlets& out) {
+    out.clear();
+    for (std::size_t si = 0; si < sources.size(); ++si) {
+        const auto& s = sources[si];
+        const auto& a = *s.animation;
+        for (std::size_t k = 0; k < s.limbs->size(); ++k) {
+            const auto& limb = (*s.limbs)[k];
+            if (!std::ranges::equal(limb.joints, joints)) {
+                continue;
+            }
+            if (isAdditive(a, limb)) {
+                addOffsets(world, a, limb, s.ms, s.clipWeight, s.turn, out.addedTarget, out.addedPole, out.addedTurn);
+                continue;
+            }
+            const float follow = s.clipWeight * weightAt(a, limb.weight, s.ms);
+            const float cover = limb.weight >= 0 ? s.clipWeight - follow : 0.0f;
+            if (limb.pole >= 0) {
+                out.poles.push_back({s.layer, s.start, follow, cover, si, k, 0});
+            }
+            for (std::size_t ti = 0; ti < limb.targets.size(); ++ti) {
+                const auto& t = limb.targets[ti];
+                // A target on a bone the IK object can't give is left out.
+                if (t.objectBone != 0 && !(s.objectBone && s.objectBone(t.objectBone))) {
+                    continue;
+                }
+                const float weight = weightAt(a, t.weight, s.ms);
+                const float w = follow * weight;
+                if (t.position >= 0) {
+                    out.positions.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
+                }
+                if (t.rotation >= 0) {
+                    out.rotations.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
+                }
+            }
+        }
+    }
+    if (extra != nullptr) {
+        out.positions.push_back({extra->layer, 0, extra->weight, 0, kNoSource});
+        out.poles.push_back({extra->layer, 0, extra->weight, 0, kNoSource});
+    }
+    weighOutlet(out.positions);
+    weighOutlet(out.poles);
+    weighOutlet(out.rotations);
+}
+
+// The skeleton's root node (the root's parent), whose space targets that name no frame are in.
+int skeletonNode(const Rig& rig) {
+    const int rootTrans = rig.find("root_trans");
+    return rootTrans >= 0 ? rig.nodes[static_cast<std::size_t>(rootTrans)].parent : -1;
+}
+bool inSkeleton(int frame, int skeleton) { return frame < 0 || frame == skeleton; }
+
+// Where a target's frame is in the rig's space, none when it is on a bone the IK object can't give.
+std::optional<std::optional<Transform>> frameOf(const LimbSource& s, const LimbTarget& t) {
+    if (t.objectBone == 0) {
+        return s.objectFrame;
+    }
+    auto bone = s.objectBone ? s.objectBone(t.objectBone) : std::nullopt;
+    return bone ? std::optional<std::optional<Transform>>(bone) : std::nullopt;
+}
+
+// A walk's point sized to another body: below the ground it moves by the change instead.
+Vec fitted(const Vec& p, float fit) {
+    return {p[0], p[1] * fit, p[2] < 0 ? p[2] - (fit - 1) : p[2] * fit};
+}
+
+bool isFinite(const Vec& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
+
+// Points averaged by their shares. A broken clip's point that isn't a number is left out.
+struct PointMix {
+    Vec sum{0, 0, 0};
+    float weight = 0;
+
+    void take(const Vec& at, float share) {
+        if (isFinite(at)) {
+            sum = add(sum, scale(at, share));
+            weight += share;
+        }
+    }
+    Vec with(const Vec& added) const {
+        const Vec middle = scale(sum, 1 / weight);
+        return isFinite(added) ? add(middle, added) : middle;
+    }
+};
+
+PointMix mixPoles(std::span<const LimbSource> sources, const std::vector<OutletEntry>& poles, int skeleton,
+                  const std::vector<Transform>& world, const LayeredReach* extra) {
+    PointMix pole;
+    for (const auto& e : poles) {
+        if (e.share <= 0) {
+            continue;
+        }
+        if (e.source == kNoSource) {
+            pole.take(extra->at.pole, e.share);
+            continue;
+        }
+        const auto& s = sources[e.source];
+        const auto& limb = (*s.limbs)[e.limb];
+        Vec at = fitted(sampleVec(*s.animation, limb.pole, s.ms, limb.poleAxis, limb.poleTurnAxis, s.turn), limb.poleFit);
+        at = inFrame(world, limb.poleFrame, at);
+        if (inSkeleton(limb.poleFrame, skeleton)) {
+            s.rootMove.apply(at.data(), true);
+        }
+        pole.take(at, e.share);
+    }
+    return pole;
+}
+
+PointMix mixTargets(std::span<const LimbSource> sources, const std::vector<OutletEntry>& positions, int skeleton,
+                    const std::vector<Transform>& world, const LayeredReach* extra) {
+    PointMix target;
+    for (const auto& e : positions) {
+        if (e.share <= 0) {
+            continue;
+        }
+        if (e.source == kNoSource) {
+            target.take(extra->at.target, e.share);
+            continue;
+        }
+        const auto& s = sources[e.source];
+        const auto& t = (*s.limbs)[e.limb].targets[e.target];
+        const auto frame = frameOf(s, t);
+        if (!frame) {
+            continue;
+        }
+        const auto& objectFrame = *frame;
+        Vec at = fitted(sampleVec(*s.animation, t.position, s.ms, t.positionAxis, t.positionTurnAxis, s.turn), t.fit);
+        if (t.onObject && objectFrame) {
+            objectFrame->apply(at.data(), true);
+        } else {
+            at = inFrame(world, t.frame, at);
+            if (inSkeleton(t.frame, skeleton)) {
+                s.rootMove.apply(at.data(), true);
+            }
+        }
+        target.take(at, e.share);
+    }
+    return target;
+}
+
 // Places the limb's start, middle twist and bend so that its end lands on `target`, bending away from
 // `pole`. False when the solve fails (target on the line to the pole).
 bool solvePosition(const LimbChain& limb, std::size_t split, const Vec& target, const Vec& pole, std::vector<Transform>& local,
@@ -371,38 +541,138 @@ void solveOrientation(const LimbChain& limb, std::size_t split, const Mat& targe
     setRotation(local[static_cast<std::size_t>(j[split + 1])], mul(aboutY(-twist), wanted));
 }
 
+// A rig's joints and a clip's channels by the hashes of their names.
+struct NamedParts {
+    std::map<std::uint32_t, int> joints, rotations, translations, scalars;
+
+    NamedParts(const Rig& rig, const anim::Animation& animation) {
+        for (std::size_t i = 0; i < rig.nodes.size(); ++i) {
+            if (!rig.nodes[i].name.empty()) {
+                joints.try_emplace(hash::crc32(rig.nodes[i].name), static_cast<int>(i));
+            }
+        }
+        for (std::size_t c = 0; c < animation.channels.size(); ++c) {
+            const auto& ch = animation.channels[c];
+            const std::uint32_t h = hash::crc32(lower(ch.name));
+            if (ch.kind() == anim::ChannelKind::Rotation && ch.components.size() == 3) {
+                rotations[h] = static_cast<int>(c);
+            } else if (ch.kind() == anim::ChannelKind::Translation && ch.components.size() == 3) {
+                translations[h] = static_cast<int>(c);
+            } else if (ch.kind() == anim::ChannelKind::Scalar && ch.components.size() == 1) {
+                scalars[h] = static_cast<int>(c);
+            }
+        }
+    }
+};
+
+// -1 for none.
+int named(const std::map<std::uint32_t, int>& parts, std::uint32_t h) {
+    const auto it = parts.find(h);
+    return h != 0 && it != parts.end() ? it->second : -1;
+}
+
+// The frame name a target on the IK object has when it is in the space of that object's own node.
+constexpr std::uint32_t kIkObjectNode = 0x6E80A11A;
+// A head has one target in the game's clips. A broken file could name 65,535, mixed every frame.
+constexpr std::size_t kMostHeadTargets = 8;
+constexpr std::uint16_t kWalkTargetType = 5;
+
+// How much a walk's points are sized for this rig, 1 for other clips.
+float walkFit(const Rig& rig, const anim::Animation& animation) {
+    if (animation.targetTypes.empty() || animation.targetTypes.front() != kWalkTargetType) {
+        return 1;
+    }
+    const float fit = rig.stretch / animation.bodyStretch;
+    return std::isfinite(fit) ? fit : 1.0f;
+}
+
+// How a head's target or pole is mirrored, turned and sized, by its frame (-1: none, the Sim's space).
+struct PointAxes {
+    int mirror = -1, turn = -1;
+    float fit = 1;
+};
+PointAxes headAxes(const Rig& rig, const anim::Animation& animation, int channel, int frame, bool mirrored) {
+    if (frame >= 0) {
+        return {mirrored ? rig.nodes[static_cast<std::size_t>(frame)].mirrorAxis : -1, -1, 1};
+    }
+    const bool averaged = !animation.channels[static_cast<std::size_t>(channel)].additive();
+    return {mirrored ? 0 : -1, 2, averaged ? walkFit(rig, animation) : 1.0f};
+}
+
+std::optional<LimbTarget> headTarget(const Rig& rig, const anim::Animation& animation, const NamedParts& parts, const anim::IkTarget& t,
+                                     int root, bool mirrored) {
+    const std::uint32_t frameName = mirrored ? t.frameMirror : t.frame;
+    const int bone = t.kind == 1 ? named(parts.joints, frameName) : -1;
+    LimbTarget target;
+    target.position = named(parts.translations, t.position);
+    if (t.kind > 2 || target.position < 0 || (t.kind == 1 && bone < 0)) {
+        return std::nullopt;
+    }
+    target.weight = named(parts.scalars, t.weight);
+    target.frame = t.kind == 1 ? bone : root;
+    const auto axes = headAxes(rig, animation, target.position, bone, mirrored);
+    target.positionAxis = axes.mirror;
+    target.onObject = t.kind == 2;
+    if (target.onObject) {
+        target.objectBone = frameName != kIkObjectNode ? frameName : 0;
+    } else {
+        target.positionTurnAxis = axes.turn;
+        target.fit = axes.fit;
+    }
+    return target;
+}
+
+void bindHeadPole(const Rig& rig, const anim::Animation& animation, const NamedParts& parts, const anim::IkChain& chain, int root,
+                  bool mirrored, LimbChain& head) {
+    const std::uint32_t frameName = mirrored ? chain.poleFrameMirror : chain.poleFrame;
+    const int bone = named(parts.joints, frameName);
+    const int pole = named(parts.translations, chain.pole);
+    if (pole < 0 || (frameName != 0 && bone < 0)) {
+        return;
+    }
+    const auto axes = headAxes(rig, animation, pole, bone, mirrored);
+    head.pole = pole;
+    head.poleFrame = bone >= 0 ? bone : root;
+    head.poleAxis = axes.mirror;
+    head.poleTurnAxis = axes.turn;
+    head.poleFit = axes.fit;
+}
+
 } // namespace
 
+std::vector<LimbChain> bindHeads(const Rig& rig, const anim::Animation& animation, bool mirrored) {
+    const auto chain = std::ranges::find(animation.chains, anim::kLookAtStrategy, &anim::IkChain::strategy);
+    if (chain == animation.chains.end()) {
+        return {};
+    }
+    const HeadChain joints = headChain(rig);
+    const NamedParts parts(rig, animation);
+    if (joints.head < 0 || joints.pet || named(parts.joints, mirrored ? chain->beginMirror : chain->begin) != joints.head ||
+        named(parts.joints, mirrored ? chain->endMirror : chain->end) != joints.grip) {
+        return {};
+    }
+    const int root = skeletonNode(rig);
+    LimbChain head;
+    head.joints = {joints.head, joints.grip};
+    for (std::size_t i = 0; i < std::min(chain->targets.size(), kMostHeadTargets); ++i) {
+        if (const auto target = headTarget(rig, animation, parts, chain->targets[i], root, mirrored)) {
+            head.targets.push_back(*target);
+        }
+    }
+    if (head.targets.empty()) {
+        return {};
+    }
+    bindHeadPole(rig, animation, parts, *chain, root, mirrored, head);
+    head.weight = named(parts.scalars, chain->extra);
+    return {std::move(head)};
+}
+
 std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animation, bool mirrored) {
-    std::map<std::uint32_t, int> byHash;
-    for (std::size_t i = 0; i < rig.nodes.size(); ++i) {
-        if (!rig.nodes[i].name.empty()) {
-            byHash.try_emplace(hash::crc32(rig.nodes[i].name), static_cast<int>(i));
-        }
-    }
-    const auto node = [&](std::uint32_t h) {
-        const auto it = byHash.find(h);
-        return h != 0 && it != byHash.end() ? it->second : -1;
-    };
-    std::map<std::uint32_t, int> rotations, translations, scalars;
-    for (std::size_t c = 0; c < animation.channels.size(); ++c) {
-        const auto& ch = animation.channels[c];
-        const std::uint32_t h = hash::crc32(lower(ch.name));
-        if (ch.kind() == anim::ChannelKind::Rotation && ch.components.size() == 3) {
-            rotations[h] = static_cast<int>(c);
-        } else if (ch.kind() == anim::ChannelKind::Translation && ch.components.size() == 3) {
-            translations[h] = static_cast<int>(c);
-        } else if (ch.kind() == anim::ChannelKind::Scalar && ch.components.size() == 1) {
-            scalars[h] = static_cast<int>(c);
-        }
-    }
-    const auto channel = [](const std::map<std::uint32_t, int>& m, std::uint32_t h) {
-        const auto it = m.find(h);
-        return h != 0 && it != m.end() ? it->second : -1;
-    };
+    const NamedParts parts(rig, animation);
+    const auto node = [&](std::uint32_t h) { return named(parts.joints, h); };
     // Mirrored, a pole channel is reflected across the axis of the joint it is expressed in, or with
-    // none, of the joint on the other side its name gives (unbound when that is missing).
-    const auto mirrorAxis = [&](int& c, int frame) {
+    // none, of the joint on the other side its name gives (x when that is missing).
+    const auto mirrorAxis = [&](int c, int frame) {
         if (!mirrored || c < 0) {
             return -1;
         }
@@ -410,11 +680,7 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
             return rig.nodes[static_cast<std::size_t>(frame)].mirrorAxis;
         }
         const int joint = rig.find(lower(mirroredJointName(animation.channels[static_cast<std::size_t>(c)].name)));
-        if (joint < 0) {
-            c = -1;
-            return -1;
-        }
-        return rig.nodes[static_cast<std::size_t>(joint)].mirrorAxis;
+        return joint >= 0 ? rig.nodes[static_cast<std::size_t>(joint)].mirrorAxis : 0;
     };
     // A clip's own heading turns a target or pole channel about the turn axis of the joint it is
     // expressed in, or with none, of its own joint (the one on the other side when mirrored).
@@ -427,14 +693,12 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
         }
         const auto& name = animation.channels[static_cast<std::size_t>(c)].name;
         const int joint = rig.find(lower(mirrored ? mirroredJointName(name) : name));
-        // A control the skeleton has no joint for (a child has no hand controls) turns with the root,
+        // A control the skeleton has no joint for (a toddler has no hand controls) turns with the root,
         // as every limb control does, so its target stays where an adult's does.
         const int about = joint >= 0 ? joint : rig.find("root_trans");
         return about >= 0 ? rig.nodes[static_cast<std::size_t>(about)].turnAxis : -1;
     };
-    // Targets in their skeleton's own space are relative to its root node (the root's parent).
-    const int rootTrans = rig.find("root_trans");
-    const int root = rootTrans >= 0 ? rig.nodes[static_cast<std::size_t>(rootTrans)].parent : -1;
+    const int root = skeletonNode(rig);
 
     std::vector<LimbChain> limbs;
     for (const auto& chain : animation.chains) {
@@ -453,19 +717,18 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
             continue;
         }
         std::reverse(limb.joints.begin(), limb.joints.end());
-        // A target on the animation's IK object (kind 2) whose frame is 0 or the special name below is
+        // A target on the animation's IK object (kind 2) whose frame is 0 or kIkObjectNode is
         // in the space of that object's own node: the clip's IK object where it has one (a reach
         // clip's), else the Sim itself. Any other frame names a bone of the IK object (a hug's hands on
         // the other Sim's back). A target with a frame isn't turned with the clip.
-        constexpr std::uint32_t kIkObjectNode = 0x6E80A11A;
         for (const auto& t : chain.targets) {
             const std::uint32_t objectFrame = mirrored ? t.frameMirror : t.frame;
             const int kind = t.kind == 2 ? 0 : t.kind;
             LimbTarget target;
-            target.position = channel(translations, t.position);
-            target.rotation = channel(rotations, t.node);
-            target.extraRotation = channel(rotations, t.rotationNode);
-            target.weight = channel(scalars, t.weight);
+            target.position = named(parts.translations, t.position);
+            target.rotation = named(parts.rotations, t.node);
+            target.extraRotation = named(parts.rotations, t.rotationNode);
+            target.weight = named(parts.scalars, t.weight);
             const int frame = kind == 1 ? node(mirrored ? t.frameMirror : t.frame) : -1;
             // Mirrored, a target channel keeps its name (it need not be a joint) and is reflected across
             // the axis of the joint it is expressed in, or x with none, as the game's IK binder does.
@@ -484,12 +747,12 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
                 limb.targets.push_back(target);
             }
         }
-        limb.pole = channel(translations, chain.pole);
+        limb.pole = named(parts.translations, chain.pole);
         const std::uint32_t poleFrame = mirrored ? chain.poleFrameMirror : chain.poleFrame;
         limb.poleAxis = mirrorAxis(limb.pole, poleFrame != 0 ? node(poleFrame) : -1);
         limb.poleTurnAxis = turnAxis(limb.pole, poleFrame != 0 ? node(poleFrame) : -1);
         limb.poleFrame = poleFrame != 0 ? node(poleFrame) : root;
-        limb.weight = channel(scalars, chain.extra);
+        limb.weight = named(parts.scalars, chain.extra);
         // A clip can place a limb without naming a pole, as the clips that say where a hand grips an
         // object do. The limb then bends towards the pole of the other clips playing on it.
         if (!limb.targets.empty()) {
@@ -501,10 +764,7 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
 
 void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector<Transform>& local, std::vector<Transform>& world,
                 const std::vector<float>* shares) {
-    // The skeleton's own space: the frame of targets that name none.
-    const int rootTrans = rig.find("root_trans");
-    const int skeleton = rootTrans >= 0 ? rig.nodes[static_cast<std::size_t>(rootTrans)].parent : -1;
-    const auto inSkeleton = [&](int frame) { return frame < 0 || frame == skeleton; };
+    const int skeleton = skeletonNode(rig);
     // Each limb once, in the order the animations name them. The lists are kept between calls, as
     // every Sim's limbs are solved each frame.
     thread_local std::vector<const LimbChain*> distinct;
@@ -517,98 +777,14 @@ void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector
             }
         }
     }
-    thread_local std::vector<OutletEntry> positions, poles, rotations;
+    thread_local Outlets outlets;
     for (const LimbChain* chain : distinct) {
-        // Each clip's targets and poles for this limb, as entries of the limb's three mixes (target
-        // position, pole and orientation), each weighted by the clip's fade, the limb's weight in that
-        // clip and, but for the pole, the target's own. A clip without positions (a grasp holding the
-        // hand to an object) takes no part in where the limb reaches.
-        // Additive channels (see anim::Channel::additive) are added on top instead, by their clip's weight.
-        Vec target{0, 0, 0}, pole{0, 0, 0}, addedTarget{0, 0, 0}, addedPole{0, 0, 0};
-        float positionWeight = 0, rotationWeight = 0, poleWeight = 0;
-        Quat orientation{0, 0, 0, 1}, addedTurn{0, 0, 0, 1};
-        positions.clear();
-        poles.clear();
-        rotations.clear();
-        for (std::size_t si = 0; si < sources.size(); ++si) {
-            const auto& s = sources[si];
-            const auto& a = *s.animation;
-            for (std::size_t k = 0; k < s.limbs->size(); ++k) {
-                const auto& limb = (*s.limbs)[k];
-                if (limb.joints != chain->joints) {
-                    continue;
-                }
-                if (isAdditive(a, limb)) {
-                    addOffsets(world, a, limb, s.ms, s.clipWeight, s.turn, addedTarget, addedPole, addedTurn);
-                    continue;
-                }
-                const float follow = s.clipWeight * weightAt(a, limb.weight, s.ms);
-                const float cover = limb.weight >= 0 ? s.clipWeight - follow : 0.0f;
-                if (limb.pole >= 0) {
-                    poles.push_back({s.layer, s.start, follow, cover, si, k, 0});
-                }
-                for (std::size_t ti = 0; ti < limb.targets.size(); ++ti) {
-                    const auto& t = limb.targets[ti];
-                    // A target on a bone the IK object can't give is left out.
-                    if (t.objectBone != 0 && !(s.objectBone && s.objectBone(t.objectBone))) {
-                        continue;
-                    }
-                    const float weight = weightAt(a, t.weight, s.ms);
-                    const float w = follow * weight;
-                    if (t.position >= 0) {
-                        positions.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
-                    }
-                    if (t.rotation >= 0) {
-                        rotations.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
-                    }
-                }
-            }
-        }
-        weighOutlet(positions);
-        weighOutlet(poles);
-        weighOutlet(rotations);
-        // Where a target's frame is in the rig's space, none when it is on a bone the IK object can't give.
-        const auto frameOf = [&](const LimbSource& s, const LimbTarget& t) -> std::optional<std::optional<Transform>> {
-            if (t.objectBone == 0) {
-                return s.objectFrame;
-            }
-            auto bone = s.objectBone ? s.objectBone(t.objectBone) : std::nullopt;
-            return bone ? std::optional<std::optional<Transform>>(bone) : std::nullopt;
-        };
-        for (const auto& e : poles) {
-            if (e.share <= 0) {
-                continue;
-            }
-            const auto& s = sources[e.source];
-            const auto& limb = (*s.limbs)[e.limb];
-            Vec poleAt = inFrame(world, limb.poleFrame, sampleVec(*s.animation, limb.pole, s.ms, limb.poleAxis, limb.poleTurnAxis, s.turn));
-            if (inSkeleton(limb.poleFrame)) {
-                s.rootMove.apply(poleAt.data(), true);
-            }
-            pole = add(pole, scale(poleAt, e.share));
-            poleWeight += e.share;
-        }
-        for (const auto& e : positions) {
-            const auto& s = sources[e.source];
-            const auto& t = (*s.limbs)[e.limb].targets[e.target];
-            const auto frame = frameOf(s, t);
-            if (e.share <= 0 || !frame) {
-                continue;
-            }
-            const auto& objectFrame = *frame;
-            Vec at = sampleVec(*s.animation, t.position, s.ms, t.positionAxis, t.positionTurnAxis, s.turn);
-            if (t.onObject && objectFrame) {
-                objectFrame->apply(at.data(), true);
-            } else {
-                at = inFrame(world, t.frame, at);
-                if (inSkeleton(t.frame)) {
-                    s.rootMove.apply(at.data(), true);
-                }
-            }
-            target = add(target, scale(at, e.share));
-            positionWeight += e.share;
-        }
-        for (const auto& e : rotations) {
+        gatherOutlets(sources, chain->joints, world, nullptr, outlets);
+        const PointMix poles = mixPoles(sources, outlets.poles, skeleton, world, nullptr);
+        const PointMix targets = mixTargets(sources, outlets.positions, skeleton, world, nullptr);
+        float rotationWeight = 0;
+        Quat orientation{0, 0, 0, 1};
+        for (const auto& e : outlets.rotations) {
             const auto& s = sources[e.source];
             const auto& a = *s.animation;
             const auto& t = (*s.limbs)[e.limb].targets[e.target];
@@ -628,28 +804,26 @@ void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector
             } else if (t.frame >= 0) {
                 turn = mul(rotation(world[static_cast<std::size_t>(t.frame)]), turn);
             }
-            if (!onObject && inSkeleton(t.frame)) {
+            if (!onObject && inSkeleton(t.frame, skeleton)) {
                 turn = mul(rotation(s.rootMove), turn);
             }
             // Slerped in one at a time, as the game's mixer does.
             rotationWeight += e.share;
             orientation = rotationWeight == e.share ? quatOf(turn) : slerp(orientation, quatOf(turn), e.share / rotationWeight);
         }
-        if (positionWeight <= 0 && rotationWeight <= 0) {
+        if (targets.weight <= 0 && rotationWeight <= 0) {
             continue;
         }
         // Added target turns are in the target's own frame, so they come after its turn, as a joint's do.
-        orientation = turnProduct(orientation, addedTurn);
+        orientation = turnProduct(orientation, outlets.addedTurn);
         own.clear();
         for (const int j : chain->joints) {
             own.push_back(local[static_cast<std::size_t>(j)]);
         }
         const std::size_t split = chain->joints.size() == 3 ? 2 : 3;
         // A limb only turned (a grasp's hand held to the object's frame) keeps where its clips put it.
-        if (positionWeight > 0 && poleWeight > 0) {
-            target = add(scale(target, 1 / positionWeight), addedTarget);
-            pole = add(scale(pole, 1 / poleWeight), addedPole);
-            if (!solvePosition(*chain, split, target, pole, local, world, rig)) {
+        if (targets.weight > 0 && poles.weight > 0) {
+            if (!solvePosition(*chain, split, targets.with(outlets.addedTarget), poles.with(outlets.addedPole), local, world, rig)) {
                 continue;
             }
             placeLimb(rig, chain->joints, local, world);
@@ -676,6 +850,19 @@ void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector
             }
         }
     }
+}
+
+std::optional<Reach> mixedReach(const Rig& rig, std::span<const LimbSource> sources, std::span<const int> joints,
+                                const std::vector<Transform>& world, const LayeredReach* extra) {
+    thread_local Outlets outlets;
+    gatherOutlets(sources, joints, world, extra, outlets);
+    const int skeleton = skeletonNode(rig);
+    const PointMix pole = mixPoles(sources, outlets.poles, skeleton, world, extra);
+    const PointMix target = mixTargets(sources, outlets.positions, skeleton, world, extra);
+    if (!(target.weight > 0 && pole.weight > 0)) {
+        return std::nullopt;
+    }
+    return Reach{target.with(outlets.addedTarget), pole.with(outlets.addedPole)};
 }
 
 std::array<float, 4> turnOf(const Transform& t) { return quatOf(rotation(t)); }

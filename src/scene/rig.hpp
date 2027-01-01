@@ -141,7 +141,7 @@ struct PlaceFit {
 std::array<float, 3> fittedPlace(const PlaceFit& fit, std::array<float, 3> t, float ms);
 
 // An animation bound to a rig: per node, the channel that rotates it and the one that moves it
-// (-1 for none), and the limbs it reaches with IK.
+// (-1 for none), and the limbs and head it turns with IK.
 // A mirrored animation plays on the other side of the body: each channel of a joint named "l_..."
 // moves the "r_..." joint and the other way round, and every value is reflected across the axis of
 // the joint it moves (see mirroredTurn). Turns one way are the clips of the other way, mirrored.
@@ -150,6 +150,7 @@ struct RigAnimation {
     std::vector<int> rotation, translation;
     std::vector<PlaceFit> placeFits;  // per node, for its translation channel (see PlaceFit)
     std::vector<LimbChain> limbs;
+    std::vector<LimbChain> heads;  // where it aims the head, none or one
     // Per IK chain of the animation (anim::Animation::chains), the scalar channel giving its limb
     // weight (IkChain::extra), -1 for none.
     std::vector<int> chainWeights;

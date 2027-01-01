@@ -9,6 +9,7 @@
 namespace ts2::scene {
 
 struct Rig;
+struct Reach;
 
 // The head's look-at chain (head -> head_grip), as the game's look-at IK strategy solves it.
 // head_grip is the eye point, offset from the head along the head's own Y. A pet's head looks along
@@ -38,6 +39,12 @@ SpineChain spineChain(const Rig& rig, const HeadChain& head);
 // changed) when the target is too close to the head or in line with the pole.
 bool aimHead(const Rig& rig, const HeadChain& chain, const std::array<float, 3>& target, const std::array<float, 3>& pole,
              std::vector<Transform>& local, const std::vector<Transform>& world);
+
+// aimHead at `reach`, with the head then `share` of the way from `own`, its clips' turn, to the aimed one.
+// `added` goes on top of the aimed turn, null for none. False (nothing changed) also when the aimed turn
+// isn't finite.
+bool aimHeadPartly(const Rig& rig, const HeadChain& chain, const Reach& reach, const std::array<float, 4>& own, float share,
+                   const std::array<float, 4>* added, std::vector<Transform>& local, const std::vector<Transform>& world);
 
 // Of the rig as posed (`world`, one per node). Nullopt without a head chain with a neck above it.
 std::optional<HeadPlace> headPlace(const Rig& rig, const HeadChain& chain, const std::vector<Transform>& world);

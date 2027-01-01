@@ -1763,6 +1763,351 @@ void groundDecalsCoverTheTilesTheyReach() {
     CHECK(ts2::scene::groundDecal(shortHeights, {15, 15}, 10, 0, 0).indices.empty());
 }
 
+using Point = std::array<float, 3>;
+using Clips = std::vector<ts2::scene::LayeredClip>;
+using Places = std::vector<ts2::scene::Transform>;
+
+ts2::anim::Channel headPart(const std::string& name, ts2::anim::ChannelKind kind, const std::vector<float>& values, bool additive = false,
+                            std::uint32_t chain = 15) {
+    ts2::anim::Channel c;
+    c.name = name;
+    c.flags = chain << 25 | static_cast<std::uint32_t>(kind) << 22 | (additive ? 0u : 0x8000u);
+    for (const float v : values) {
+        c.components.emplace_back().keys.push_back({0, v, 0, 0});
+    }
+    return c;
+}
+
+constexpr std::size_t kSpineNode = 2, kHeadNode = 6, kGripNode = 7, kHandNode = 10;
+
+ts2::scene::Rig headRig() {
+    const std::array<float, 4> none{0, 0, 0, 1};
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"auskel", -1, {0, 0, 0}, none});
+    rig.nodes.push_back({"root_trans", 0, {0, 0, 0}, none});
+    rig.nodes.push_back({"spine0", 1, {0, 0, 1}, none});
+    rig.nodes.push_back({"spine1", 2, {0, 0, 0.1f}, none});
+    rig.nodes.push_back({"spine2", 3, {0, 0, 0.1f}, none});
+    rig.nodes.push_back({"neck", 4, {0, 0, 0.1f}, none});
+    rig.nodes.push_back({"head", 5, {0, 0, 0.1f}, none});
+    rig.nodes.push_back({"head_grip", 6, {0, 0.075f, 0}, none});
+    rig.nodes.push_back({"l_a0", 4, {0.2f, 0, 0}, none});
+    rig.nodes.push_back({"l_a1", 8, {0, 0.25f, 0}, none});
+    rig.nodes.push_back({"l_a2", 9, {0, 0.25f, 0}, none});
+    return rig;
+}
+
+std::shared_ptr<ts2::anim::Animation> headClip(const Point& target, const Point& pole, bool additive = false) {
+    using ts2::anim::ChannelKind;
+    auto a = std::make_shared<ts2::anim::Animation>();
+    a->duration = 1000;
+    a->targetTypes = {1};
+    a->channels = {headPart("head_ikctr", ChannelKind::Translation, {target[0], target[1], target[2]}, additive),
+                   headPart("head_ikpole", ChannelKind::Translation, {pole[0], pole[1], pole[2]}, additive)};
+    ts2::anim::IkChain chain;
+    chain.strategy = ts2::anim::kLookAtStrategy;
+    chain.begin = chain.beginMirror = ts2::hash::crc32("head");
+    chain.end = chain.endMirror = ts2::hash::crc32("head_grip");
+    chain.pole = ts2::hash::crc32("head_ikpole");
+    chain.targets.emplace_back().position = ts2::hash::crc32("head_ikctr");
+    a->chains.push_back(chain);
+    return a;
+}
+
+void weighHead(ts2::anim::Animation& a, float weight) {
+    a.channels.push_back(headPart("head_ikctr", ts2::anim::ChannelKind::Scalar, {weight}));
+    a.chains[0].extra = ts2::hash::crc32("head_ikctr");
+}
+
+bool headAimedAt(const Places& world, const Point& target, const Point& pole) {
+    const auto& h = world[kHeadNode].m;
+    const auto& g = world[kGripNode].m;
+    const Point to{target[0] - g[3], target[1] - g[7], target[2] - g[11]};
+    const Point up{pole[0] - h[3], pole[1] - h[7], pole[2] - h[11]};
+    const auto on = [&](const Point& v, std::size_t axis) { return v[0] * h[axis] + v[1] * h[axis + 4] + v[2] * h[axis + 8]; };
+    return on(to, 2) > 0 && std::abs(on(to, 0)) < 1e-3f && std::abs(on(to, 1)) < 1e-3f && std::abs(on(up, 0)) < 1e-3f && on(up, 1) > 0;
+}
+
+float apartFrom(const ts2::scene::Transform& at, const Point& p) { return std::hypot(at.m[3] - p[0], at.m[7] - p[1], at.m[11] - p[2]); }
+
+bool samePlaces(const Places& a, const Places& b) {
+    return std::ranges::equal(a, b, [](const auto& x, const auto& y) {
+        return std::ranges::equal(x.m, y.m, [](float p, float q) { return std::abs(p - q) < 1e-4f; });
+    });
+}
+
+bool finitePlaces(const Places& world) {
+    return std::ranges::all_of(world, [](const auto& t) { return std::ranges::all_of(t.m, [](float v) { return std::isfinite(v); }); });
+}
+
+Places layeredPose(const ts2::scene::Rig& rig, const Clips& clips, std::vector<ts2::scene::HeldJoint>* held = nullptr) {
+    Places world;
+    ts2::scene::poseRigLayered(rig, clips, world, held);
+    return world;
+}
+
+constexpr Point kAim{1, 2, 1.7f}, kAimPole{0, 0.2f, 3};
+
+void clipsAimTheHead() {
+    const auto rig = headRig();
+    const auto clip = ts2::scene::bindAnimation(rig, headClip(kAim, kAimPole));
+    CHECK(clip.heads.size() == 1 && clip.limbs.empty());
+    Places world;
+    ts2::scene::poseRig(rig, &clip, 0, world);
+    CHECK(headAimedAt(world, kAim, kAimPole));
+    std::vector<ts2::scene::HeldJoint> held;
+    CHECK(samePlaces(world, layeredPose(rig, {{&clip, 0, 1, 0}}, &held)));
+    CHECK(samePlaces(world, layeredPose(rig, {}, &held)));
+
+    ts2::scene::Mesh mesh;
+    mesh.skin.resize(1);
+    mesh.skin[0].rest = ts2::scene::Transform{};
+    Places joints;
+    ts2::scene::skinMatrices(mesh, {static_cast<int>(kHeadNode)}, rig, &clip, world, joints);
+    CHECK(samePlaces(joints, {world[kHeadNode]}));
+
+    auto pet = rig;
+    pet.nodes[3].name = "neck0";
+    CHECK(ts2::scene::bindAnimation(pet, headClip(kAim, kAimPole)).heads.empty());
+}
+
+void clipAimsTurnAndMirror() {
+    auto rig = headRig();
+    rig.nodes.push_back({"head_ikctr", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    rig.nodes.back().mirrorAxis = 2;
+    rig.nodes.back().turnAxis = 0;
+    rig.nodes[kSpineNode].mirrorAxis = 1;
+    rig.nodes[kSpineNode].turnAxis = 2;
+    constexpr float kTurn = 1.57f;
+    for (const bool mirrored : {false, true}) {
+        const auto moved = [&](Point p) {
+            p[0] = mirrored ? -p[0] : p[0];
+            return ts2::scene::turnedPlace(p, 2, mirrored ? -kTurn : kTurn);
+        };
+        auto a = headClip(kAim, kAimPole);
+        a->frameTurn = kTurn;
+        const auto clip = ts2::scene::bindAnimation(rig, a, mirrored);
+        Places world;
+        ts2::scene::poseRig(rig, &clip, 0, world);
+        CHECK(headAimedAt(world, moved(kAim), moved(kAimPole)));
+        CHECK(samePlaces(world, layeredPose(rig, {{&clip, 0, 1, 0, 0, mirrored ? -kTurn : kTurn}})));
+
+        auto inSpine = headClip({0.3f, 1, 0.8f}, {0, 0.1f, 2});
+        inSpine->frameTurn = kTurn;
+        auto& chain = inSpine->chains[0];
+        auto& target = chain.targets[0];
+        target.kind = 1;
+        target.frame = target.frameMirror = chain.poleFrame = chain.poleFrameMirror = ts2::hash::crc32("spine0");
+        const auto framed = ts2::scene::bindAnimation(rig, inSpine, mirrored);
+        ts2::scene::poseRig(rig, &framed, 0, world);
+        const float side = mirrored ? -1.0f : 1.0f;
+        CHECK(headAimedAt(world, {0.3f, side, 1.8f}, {0, 0.1f * side, 3}));
+        CHECK(samePlaces(world, layeredPose(rig, {{&framed, 0, 1, 0, 0, mirrored ? -kTurn : kTurn}})));
+    }
+}
+
+void clipAimsShareTheHead() {
+    const auto rig = headRig();
+    const auto turnWith = [&](float weight, bool layered) {
+        auto a = headClip(kAim, kAimPole);
+        weighHead(*a, weight);
+        a->channels.push_back(headPart("head", ts2::anim::ChannelKind::Rotation, {20, 0, 0}, false, 0));
+        const auto clip = ts2::scene::bindAnimation(rig, a);
+        Places world;
+        if (layered) {
+            world = layeredPose(rig, {{&clip, 0, 1, 0}});
+        } else {
+            ts2::scene::poseRig(rig, &clip, 0, world);
+        }
+        return ts2::scene::turnOf(world[kHeadNode]);
+    };
+    const auto same = [](const std::array<float, 4>& a, const std::array<float, 4>& b) {
+        return std::abs(std::abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) - 1) < 1e-4f;
+    };
+    const auto own = ts2::scene::eulerRotation(20, 0, 0);
+    for (const bool layered : {false, true}) {
+        const auto aimed = turnWith(1, layered);
+        CHECK(!same(aimed, own));
+        CHECK(same(turnWith(0, layered), own) && same(turnWith(-0.13f, layered), own) && same(turnWith(2, layered), aimed));
+        CHECK(same(turnWith(0.5f, layered), ts2::scene::turnToward(own, aimed, 0.5f)));
+    }
+
+    const Point other{-1, 1.5f, 2}, otherPole{0.4f, 0, 3};
+    const auto between = [](const Point& a, const Point& b, float t) {
+        return Point{a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+    };
+    const auto first = ts2::scene::bindAnimation(rig, headClip(kAim, kAimPole)), second = ts2::scene::bindAnimation(rig, headClip(other, otherPole));
+    const Point mixed = between(kAim, other, 0.25f), mixedPole = between(kAimPole, otherPole, 0.25f);
+    CHECK(headAimedAt(layeredPose(rig, {{&first, 0, 0.75f, 0, 0}, {&second, 0, 0.25f, 0, 1}}), mixed, mixedPole));
+    CHECK(headAimedAt(layeredPose(rig, {{&first, 0, 1, 0}, {&second, 0, 0.25f, 2}}), mixed, mixedPole));
+
+    const auto shift = ts2::scene::bindAnimation(rig, headClip({0.2f, 0, -0.4f}, {0, 0, 0}, true));
+    CHECK(headAimedAt(layeredPose(rig, {{&first, 0, 1, 0}, {&shift, 0, 0.5f, 1}}), {1.1f, 2, 1.5f}, kAimPole));
+    CHECK(samePlaces(layeredPose(rig, {{&shift, 0, 1, 1}}), layeredPose(rig, {})));
+
+    auto nod = std::make_shared<ts2::anim::Animation>();
+    nod->channels.push_back(headPart("head", ts2::anim::ChannelKind::Rotation, {30, 0, 0}, true));
+    const auto nodding = ts2::scene::bindAnimation(rig, nod);
+    const auto still = layeredPose(rig, {{&first, 0, 1, 0}}), nodded = layeredPose(rig, {{&first, 0, 1, 0}, {&nodding, 0, 1, 1}});
+    CHECK(same(ts2::scene::turnOf(nodded[kHeadNode]),
+               ts2::scene::turnProduct(ts2::scene::turnOf(still[kHeadNode]), ts2::scene::eulerRotation(30, 0, 0))));
+}
+
+void reachWithHand(ts2::anim::Animation& a, const Point& at, const char* frame) {
+    using ts2::anim::ChannelKind;
+    a.channels.push_back(headPart("handctr", ChannelKind::Translation, {at[0], at[1], at[2]}));
+    a.channels.push_back(headPart("handpole", ChannelKind::Translation, {1, 0, 0.5f}));
+    for (const char* joint : {"spine0", "spine1", "spine2", "neck"}) {
+        a.channels.push_back(headPart(joint, ChannelKind::Rotation, {0, 0, 0}));
+    }
+    ts2::anim::IkChain arm;
+    arm.strategy = ts2::anim::kLimbStrategy;
+    arm.begin = ts2::hash::crc32("l_a0");
+    arm.end = ts2::hash::crc32("l_a2");
+    arm.pole = ts2::hash::crc32("handpole");
+    auto& target = arm.targets.emplace_back();
+    target.position = ts2::hash::crc32("handctr");
+    if (frame != nullptr) {
+        target.kind = 1;
+        target.frame = ts2::hash::crc32(frame);
+    }
+    a.chains.push_back(arm);
+}
+
+void looksShareTheClipsAim() {
+    const auto rig = headRig();
+    const Point other{-1, 1.5f, 2}, otherPole{0.4f, 0, 3};
+    const auto clip = ts2::scene::bindAnimation(rig, headClip(kAim, kAimPole));
+    std::array<float, 4> started{};
+    const auto looking = [&](const Clips& clips, float weight, float spineTurn) {
+        const std::function<std::optional<ts2::scene::HeadLook>(const ts2::scene::HeadPlace&)> look = [&](const ts2::scene::HeadPlace& head) {
+            started = head.headTurn;
+            return ts2::scene::HeadLook{weight, other, otherPole, spineTurn};
+        };
+        Places world;
+        ts2::scene::poseRigLayered(rig, clips, world, nullptr, &look);
+        return world;
+    };
+    const Clips one{{&clip, 0, 1, 0}};
+    const auto alone = layeredPose(rig, one);
+    CHECK(samePlaces(looking(one, 0, 0), alone));
+    CHECK(headAimedAt(looking(one, 1, 0), other, otherPole));
+    CHECK(headAimedAt(looking(one, 0.5f, 0), {0, 1.75f, 1.85f}, {0.2f, 0.1f, 3}));
+    const auto aimed = ts2::scene::turnOf(alone[kHeadNode]);
+    CHECK(std::abs(std::abs(started[0] * aimed[0] + started[1] * aimed[1] + started[2] * aimed[2] + started[3] * aimed[3]) - 1) < 1e-4f);
+
+    const Point cheek{0.05f, 0.05f, 0.05f}, still{0.3f, 0.2f, 1.3f};
+    auto holding = headClip(kAim, kAimPole), pointing = std::make_shared<ts2::anim::Animation>();
+    reachWithHand(*holding, cheek, "head_grip");
+    reachWithHand(*pointing, still, nullptr);
+    const auto onCheek = ts2::scene::bindAnimation(rig, holding), inSpace = ts2::scene::bindAnimation(rig, pointing);
+    const auto cheekOf = [&](const Places& world) {
+        Point p = cheek;
+        world[kGripNode].apply(p.data(), true);
+        return p;
+    };
+    Places world;
+    ts2::scene::poseRig(rig, &onCheek, 0, world);
+    CHECK(headAimedAt(world, kAim, kAimPole) && apartFrom(world[kHandNode], cheekOf(world)) < 1e-3f);
+    for (const float weight : {0.0f, 0.5f, 1.0f}) {
+        world = looking({{&onCheek, 0, 1, 0}}, weight, 0.5f);
+        CHECK(apartFrom(world[kHandNode], cheekOf(world)) < 1e-3f);
+    }
+    world = looking({{&inSpace, 0, 1, 0}}, 1, 0.5f);
+    CHECK(std::abs(world[kSpineNode].m[0] - std::cos(0.1f)) < 1e-4f);
+    CHECK(headAimedAt(world, other, otherPole) && apartFrom(world[kHandNode], still) < 1e-3f);
+
+    auto inSpine = headClip({0.3f, 1, 0.8f}, {0, 0.1f, 2});
+    for (const char* joint : {"spine0", "spine1", "spine2", "neck"}) {
+        inSpine->channels.push_back(headPart(joint, ts2::anim::ChannelKind::Rotation, {0, 0, 0}));
+    }
+    auto& chain = inSpine->chains[0];
+    chain.targets[0].kind = 1;
+    chain.targets[0].frame = chain.poleFrame = ts2::hash::crc32("spine0");
+    const auto framed = ts2::scene::bindAnimation(rig, inSpine);
+    world = looking({{&framed, 0, 1, 0}}, 0.5f, 0.5f);
+    Point target{0.3f, 1, 0.8f}, pole{0, 0.1f, 2};
+    world[kSpineNode].apply(target.data(), true);
+    world[kSpineNode].apply(pole.data(), true);
+    for (std::size_t k = 0; k < 3; ++k) {
+        target[k] = (target[k] + other[k]) / 2;
+        pole[k] = (pole[k] + otherPole[k]) / 2;
+    }
+    CHECK(headAimedAt(world, target, pole));
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto broken = ts2::scene::bindAnimation(rig, headClip({nan, 2, 1}, kAimPole)), brokenAdding = ts2::scene::bindAnimation(rig, headClip({nan, 2, 1}, kAimPole, true));
+    CHECK(headAimedAt(looking({{&broken, 0, 1, 0}}, 0.5f, 0), other, {0.2f, 0.1f, 3}));
+    CHECK(headAimedAt(looking({{&brokenAdding, 0, 1, 0}}, 1, 0), other, {0.4f, 0.2f, 6}));
+}
+
+void walksFitTheirAimToTheSim() {
+    auto rig = headRig();
+    rig.stretch = 0.94f;
+    for (const std::uint16_t type : {std::uint16_t{1}, std::uint16_t{5}}) {
+        for (const float height : {1.7f, -0.5f}) {
+            auto a = headClip({1, 2, height}, kAimPole);
+            a->targetTypes = {type};
+            const auto clip = ts2::scene::bindAnimation(rig, a);
+            Places world;
+            ts2::scene::poseRig(rig, &clip, 0, world);
+            if (type == 5) {
+                CHECK(headAimedAt(world, {1, 1.88f, height > 0 ? 1.598f : -0.44f}, {0, 0.188f, 2.82f}));
+            } else {
+                CHECK(headAimedAt(world, {1, 2, height}, kAimPole));
+            }
+        }
+    }
+}
+
+void brokenHeadAimsAreLeftOut() {
+    const auto rig = headRig();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto posed = [&](const std::shared_ptr<ts2::anim::Animation>& a) {
+        const auto clip = ts2::scene::bindAnimation(rig, a);
+        Places world;
+        ts2::scene::poseRig(rig, &clip, 0, world);
+        CHECK(finitePlaces(world) && samePlaces(world, layeredPose(rig, {{&clip, 0, 1, 0}})));
+        return world;
+    };
+    Places rest;
+    ts2::scene::poseRig(rig, nullptr, 0, rest);
+
+    auto wrongEnd = headClip(kAim, kAimPole);
+    wrongEnd->chains[0].end = ts2::hash::crc32("l_a2");
+    CHECK(ts2::scene::bindAnimation(rig, wrongEnd).heads.empty());
+    auto noFrame = headClip(kAim, kAimPole);
+    noFrame->chains[0].targets[0].kind = 1;
+    noFrame->chains[0].targets[0].frame = 77;
+    CHECK(ts2::scene::bindAnimation(rig, noFrame).heads.empty());
+    auto noPole = headClip(kAim, kAimPole);
+    noPole->chains[0].pole = 0;
+    CHECK(ts2::scene::bindAnimation(rig, noPole).heads.size() == 1 && samePlaces(posed(noPole), rest));
+    auto many = headClip(kAim, kAimPole);
+    many->chains[0].targets.resize(65535, many->chains[0].targets[0]);
+    CHECK(ts2::scene::bindAnimation(rig, many).heads[0].targets.size() <= 8 && headAimedAt(posed(many), kAim, kAimPole));
+    for (const float bad : {nan, std::numeric_limits<float>::infinity(), 1e30f}) {
+        CHECK(samePlaces(posed(headClip({bad, 2, 1}, kAimPole)), rest));
+    }
+    CHECK(samePlaces(posed(headClip({0, 0.01f, 1.4f}, kAimPole)), rest));
+}
+
+void mirroredLimbsKeepAPoleWithoutAJoint() {
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"skel", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    for (int i = 0; i < 3; ++i) {
+        rig.nodes.push_back({"r_a" + std::to_string(i), i, {0, i == 0 ? 1.0f : 0.25f, 0}, {0, 0, 0, 1}});
+    }
+    ts2::anim::Animation a;
+    reachWithHand(a, {0.2f, 1.3f, 0.1f}, nullptr);
+    a.chains[0].beginMirror = ts2::hash::crc32("r_a0");
+    a.chains[0].endMirror = ts2::hash::crc32("r_a2");
+    const auto clip = ts2::scene::bindAnimation(rig, std::make_shared<ts2::anim::Animation>(a), true);
+    Places world;
+    ts2::scene::poseRig(rig, &clip, 0, world);
+    CHECK(apartFrom(world.back(), {-0.2f, 1.3f, 0.1f}) < 1e-4f);
+}
+
 } // namespace
 
 std::vector<Test> modelAndImageTests() {
@@ -1774,6 +2119,13 @@ std::vector<Test> modelAndImageTests() {
         {"Limb IK leaves every joint placed", limbIkLeavesEveryJointPlaced},
         {"Limb IK adds additive targets", limbIkAddsAdditiveTargets},
         {"Limb IK reaches bones of the IK object", limbIkReachesBonesOfTheIkObject},
+        {"Clips aim the head", clipsAimTheHead},
+        {"Clips' head aims turn and mirror", clipAimsTurnAndMirror},
+        {"Clips' head aims share the head", clipAimsShareTheHead},
+        {"Looks share the clips' head aim", looksShareTheClipsAim},
+        {"Walks fit their head aim to the Sim", walksFitTheirAimToTheSim},
+        {"Broken head aims are left out", brokenHeadAimsAreLeftOut},
+        {"Mirrored limbs keep a pole without a joint", mirroredLimbsKeepAPoleWithoutAJoint},
         {"JPEG pictures decode as the game decodes them", jpegDecodesAsTheGame},
         {"JPEG pictures with alpha write as the game lays them out", jpegWithAlphaWrites},
         {"PNG pictures keep every pixel", pngPicturesKeepEveryPixel},

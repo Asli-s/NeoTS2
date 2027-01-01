@@ -5,6 +5,7 @@
 #include "formats/scenegraph.hpp"
 #include "scene/assets.hpp"
 #include "scene/hair_swing.hpp"
+#include "scene/look_at.hpp"
 #include "scene/platform_turn.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/sims.hpp"
@@ -586,6 +587,7 @@ RigAnimation bindAnimation(const Rig& rig, std::shared_ptr<const anim::Animation
     }
     if (animation) {
         r.limbs = bindLimbs(rig, *animation, mirrored);
+        r.heads = bindHeads(rig, *animation, mirrored);
         for (const auto& chain : animation->chains) {
             int weight = -1;
             for (std::size_t c = 0; c < animation->channels.size() && chain.extra != 0; ++c) {
@@ -615,6 +617,34 @@ float channelShare(const RigAnimation& animation, int channel, float ms) {
     const int weight = animation.chainWeights[static_cast<std::size_t>(chain)];
     return weight < 0 ? -1.0f : 1 - limbWeightAt(*animation.animation, weight, ms);
 }
+
+namespace {
+
+// The solved turn's share in joint `k` of a limb or head chain, for a clip alone on its layer whose
+// own turn of the joint weighs `turn`.
+float soloShare(const anim::Animation& animation, const LimbChain& chain, std::size_t k, float turn, float ms) {
+    const LimbFloor floor = limbFloor(animation, chain, k, ms);
+    const LimbJointLayer layer{turn, floor.targets, floor.pole};
+    float scale = 0;
+    const float ik = weighLimbJoint(std::span(&layer, 1), std::span(&scale, 1));
+    return solvedShare(ik, scale * turn);
+}
+
+// `turn` is the weight of the clip's own head turn.
+void aimClipHead(const Rig& rig, const RigAnimation& animation, float ms, float frameTurn, float turn, std::vector<Transform>& local,
+                 std::vector<Transform>& world) {
+    const auto& chain = animation.heads.front();
+    LimbSource one{animation.animation.get(), &animation.heads, ms};
+    one.turn = frameTurn;
+    const auto reach = mixedReach(rig, std::span<const LimbSource>(&one, 1), chain.joints, world);
+    const HeadChain head{chain.joints[0], chain.joints[1]};
+    const auto h = static_cast<std::size_t>(head.head);
+    if (reach && aimHeadPartly(rig, head, *reach, turnOf(local[h]), soloShare(*animation.animation, chain, 0, turn, ms), nullptr, local, world)) {
+        placeRig(rig, local, world);
+    }
+}
+
+} // namespace
 
 void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vector<Transform>& world,
              const std::vector<HeldJoint>* held) {
@@ -649,6 +679,11 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
         local[i] = Transform::of(t, q);
     }
     placeRig(rig, local, world);
+    // The head comes first, as a hand can reach for it.
+    if (channels && !animation->heads.empty()) {
+        const auto head = static_cast<std::size_t>(animation->heads.front().joints.front());
+        aimClipHead(rig, *animation, ms, frameTurn, turns[head], local, world);
+    }
     if (channels && !animation->limbs.empty()) {
         // The clip alone on its layer: each limb joint weighed as the game weighs its layers.
         std::vector<float> shares(rig.nodes.size(), 1.0f);
@@ -658,11 +693,7 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
             }
             for (std::size_t k = 0; k < limb.joints.size(); ++k) {
                 const auto j = static_cast<std::size_t>(limb.joints[k]);
-                const LimbFloor floor = limbFloor(*animation->animation, limb, k, ms);
-                const LimbJointLayer layer{turns[j], floor.targets, floor.pole};
-                float scale = 0;
-                const float ik = weighLimbJoint(std::span(&layer, 1), std::span(&scale, 1));
-                shares[j] = solvedShare(ik, scale * turns[j]);
+                shares[j] = soloShare(*animation->animation, limb, k, turns[j], ms);
             }
         }
         LimbSource one{animation->animation.get(), &animation->limbs, ms};
@@ -752,7 +783,7 @@ std::vector<int> skinNodes(const Mesh& mesh, const Rig& rig) {
 
 namespace {
 
-// Whether the animation moves a rig node: by a channel, or as part of a limb it bends.
+// Whether the animation moves a rig node: by a channel, as part of a limb it bends or as the head it aims.
 bool animated(const RigAnimation* animation, int node) {
     if (animation == nullptr) {
         return false;
@@ -764,7 +795,7 @@ bool animated(const RigAnimation* animation, int node) {
     }
     return std::any_of(animation->limbs.begin(), animation->limbs.end(), [&](const LimbChain& l) {
         return std::find(l.joints.begin(), l.joints.end(), node) != l.joints.end();
-    });
+    }) || (!animation->heads.empty() && animation->heads.front().joints.front() == node);
 }
 
 } // namespace

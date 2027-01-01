@@ -112,6 +112,31 @@ bool aimHead(const Rig& rig, const HeadChain& chain, const Vec& target, const Ve
     return true;
 }
 
+bool aimHeadPartly(const Rig& rig, const HeadChain& chain, const Reach& reach, const std::array<float, 4>& own, float share,
+                   const std::array<float, 4>* added, std::vector<Transform>& local, const std::vector<Transform>& world) {
+    const std::size_t h = chain.head >= 0 ? static_cast<std::size_t>(chain.head) : local.size();
+    if (h >= local.size()) {
+        return false;
+    }
+    const Transform before = local[h];
+    if (!aimHead(rig, chain, reach.target, reach.pole, local, world)) {
+        return false;
+    }
+    if (!std::ranges::all_of(local[h].m, [](float v) { return std::isfinite(v); })) {
+        local[h] = before;
+        return false;
+    }
+    if (share < 1 || added != nullptr) {
+        auto solved = turnOf(local[h]);
+        if (added != nullptr) {
+            solved = turnProduct(solved, *added);
+        }
+        solved = unitTurn(solved, rig.nodes[h].rotation);
+        local[h] = Transform::of({before.m[3], before.m[7], before.m[11]}, share < 1 ? turnToward(own, solved, share) : solved);
+    }
+    return true;
+}
+
 std::optional<HeadPlace> headPlace(const Rig& rig, const HeadChain& chain, const std::vector<Transform>& world) {
     if (chain.head < 0 || chain.grip < 0 || static_cast<std::size_t>(chain.head) >= world.size()) {
         return std::nullopt;
