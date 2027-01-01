@@ -32,6 +32,8 @@ public:
     struct Hood : Place {
         std::int32_t id = 0;
         bool vacation = false;
+        bool hidden = false;    // a trip there needs a lot
+        std::string listName;   // empty: `name`
     };
     struct Answer {
         enum class Kind { Cancel, Go, NoLots, PickLot, LotBusy, LotOwned };

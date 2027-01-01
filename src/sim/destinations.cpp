@@ -7,13 +7,12 @@ namespace ts2::sim {
 
 namespace {
 
-constexpr std::uint8_t kResidentialLot = 0, kCommunityLot = 1, kHotelLot = 5, kSecretVacationLot = 6, kHobbyLot = 7;
+constexpr std::uint8_t kResidentialLot = 0, kCommunityLot = 1, kHotelLot = 5, kSecretVacationLot = 6, kHobbyLot = 7, kWitchLot = 10;
 constexpr std::int32_t kUniversityType = 2, kFirstVacationType = 5, kLastVacationType = 7;
-constexpr std::int32_t kSeasonsPack = 6, kFreeTimePack = 13, kApartmentLifePack = 16;
-constexpr std::int32_t kSpecialWorld = 0x04, kLeftOut = 0x08;  // identity flags
+constexpr std::int32_t kSeasonsPack = 6;
+constexpr std::int32_t kLeftOut = 0x08;
 
 bool isVacation(const nhoodid::NeighborhoodId& hood) { return hood.type >= kFirstVacationType && hood.type <= kLastVacationType; }
-bool isSpecialWorld(const nhoodid::NeighborhoodId& hood, std::int32_t pack) { return hood.pack == pack && (hood.flags & kSpecialWorld) != 0; }
 
 } // namespace
 
@@ -111,8 +110,8 @@ std::vector<World::DestinationPlace> World::lotsToDeal(DestinationRequest::Kind 
         if (kind == Kind::BuyVacationHome) {
             return isVacation(hood);
         }
-        return hood.type != kUniversityType && (hood.flags & kLeftOut) == 0 && !isSpecialWorld(hood, kSeasonsPack) &&
-               !isSpecialWorld(hood, kFreeTimePack) && !isSpecialWorld(hood, kApartmentLifePack) &&
+        return hood.type != kUniversityType && (hood.flags & kLeftOut) == 0 && !hood.isHiddenPlaceOf(kSeasonsPack) &&
+               !hood.isHobbyWorld() && !hood.isMagicalWorld() &&
                (kind != Kind::BuyCommunityLot || !isVacation(hood));
     };
     const auto offered = [&](std::int32_t lot, std::uint8_t type) {
@@ -182,14 +181,14 @@ std::vector<World::DestinationPlace> World::placesToVisit(const DestinationQuery
     const auto lots = familyLotIds(query.family);
     const bool lodging = lots && lots->vacation != 0;
     const auto listed = [&](const nhoodid::NeighborhoodId& hood) {
-        if (isSpecialWorld(hood, kApartmentLifePack)) {
-            return false;  // only a witch goes there, and the game's test for one is not known yet
+        if (hood.isMagicalWorld()) {
+            return !query.grave && !isVacation(*here) && query.witch;
         }
-        if (isSpecialWorld(hood, kFreeTimePack)) {
+        if (hood.isHobbyWorld()) {
             return !query.grave && !isVacation(*here) && query.hobbyMember;
         }
         if ((query.type != 0 && hood.type != query.type) || (hood.type == kUniversityType && !colleges) || (hood.flags & kLeftOut) != 0 ||
-            isSpecialWorld(hood, kSeasonsPack)) {
+            hood.isHiddenPlaceOf(kSeasonsPack)) {
             return false;
         }
         return query.grave || (isVacation(*here) ? hood.id == here->id : !isVacation(hood));
@@ -203,7 +202,10 @@ std::vector<World::DestinationPlace> World::placesToVisit(const DestinationQuery
                 return type == kHotelLot || householdOwnsLot(query.family, lot);
             }
         }
-        if (type == kHobbyLot && isSpecialWorld(hood, kFreeTimePack)) {
+        if (type == kWitchLot && hood.isMagicalWorld()) {
+            return query.witch;
+        }
+        if (type == kHobbyLot && hood.isHobbyWorld()) {
             const auto hobbies = hood_->lotHobbies.find(lot);
             return hobbies != hood_->lotHobbies.end() && (hobbies->second & query.hobbies) != 0;
         }

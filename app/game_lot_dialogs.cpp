@@ -862,6 +862,11 @@ void Game::updateDestination() {
                 app::DestinationDialog::Hood hood;
                 hood.id = identity->id;
                 hood.vacation = app::isVacationType(identity->type);
+                hood.hidden = identity->isHobbyWorld() || identity->isMagicalWorld();
+                if (identity->isMagicalWorld()) {
+                    constexpr std::uint32_t kMagicalWorld = 0x00DF000E;  // a string id, leakcheck: ok
+                    hood.listName = data_.text(kNeighborhoodText, kMagicalWorld);
+                }
                 auto named = app::namedNeighborhood(file.path());
                 hood.name = std::move(named.name);
                 hood.description = std::move(named.description);

@@ -1100,6 +1100,13 @@ std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Fr
         query.hobbyMember = asks("CT - Has Secret Hobby Membership?");
         query.secretLotMap = asks("Vacation - Is Secret Lot Map in Sim's Inventory?");
         query.hobbies = world().hobbyLotMemberships(traveller);
+        constexpr std::size_t kCreature = 0x54;  // person data
+        constexpr std::int16_t kWitch = 0x400;
+        // A Sim on the lot may have changed since the neighborhood's copy was made.
+        const SimObject* here = traveller != 0 ? world().find(world().neighborData(traveller, 0).value_or(0)) : nullptr;
+        const auto* saved = here == nullptr && traveller != 0 ? world().livePersonData(traveller) : nullptr;
+        const int creature = here != nullptr ? here->personData[kCreature] : saved != nullptr && saved->size() > kCreature ? (*saved)[kCreature] : 0;
+        query.witch = (creature & kWitch) != 0;
     }
     world().askDestination({me().id, world().placesToVisit(query), textGroup, static_cast<std::uint16_t>(o[13] | o[14] << 8),
                             query.grave ? Kind::Grave : Kind::Trip});

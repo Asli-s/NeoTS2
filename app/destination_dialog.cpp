@@ -69,7 +69,8 @@ bool DestinationDialog::open(ts2::ui::Screen& screen, int width, int height, std
     const int hoodList = screen.find(root_, kHoodList + 1);
     hoodList_.attach(screen, hoodList, kRowHeight, kBar);
     for (std::size_t i = 0; i < hoods_.size(); ++i) {
-        hoodRows_.push_back(addRow(screen, hoodList, kFirstHoodRowId + static_cast<std::uint32_t>(i), hoodList_.width(), hoods_[i].name));
+        hoodRows_.push_back(addRow(screen, hoodList, kFirstHoodRowId + static_cast<std::uint32_t>(i), hoodList_.width(),
+                                   hoods_[i].listName.empty() ? hoods_[i].name : hoods_[i].listName));
     }
     hoodList_.setRows(hoodRows_);
     list_.attach(screen, screen.find(root_, kLotList + 1), kRowHeight, kBar);
@@ -163,7 +164,7 @@ void DestinationDialog::showPicked(ts2::ui::Screen& screen) {
     }
     screen.setVisible(picture, hasPicture);
     screen.setVisible(screen.find(root_, kMissingPicture), !hasPicture);
-    screen.setEnabled(screen.find(root_, kOk), hood_.has_value());
+    screen.setEnabled(screen.find(root_, kOk), hood_ && (picked_ || !hoods_[*hood_].hidden));
 }
 
 // A trip can lead to the neighborhood itself while one of its lots is free. The rest needs a lot.

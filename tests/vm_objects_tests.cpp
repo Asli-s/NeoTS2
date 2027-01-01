@@ -6446,6 +6446,10 @@ std::shared_ptr<ts2::sim::SavedNeighborhood> hoodWithPlaces() {
     lot(43, 4, 0);
     lot(50, 5, 7);
     lot(51, 5, 7);
+    lot(80, 8, 10);
+    lot(81, 8, 1);
+    lot(82, 8, 0);
+    lot(13, 1, 10);
     hood->lotHobbies = {{50, 1u}, {51, 2u}};
     hood->lotOwners[43] = 9;
     hood->neighbors[9].personData.assign(0x40, 0);
@@ -6485,6 +6489,14 @@ void tripsLeadToOtherNeighborhoods() {
     query.hobbyMember = true;
     query.hobbies = 2;
     CHECK((placesFrom(11, query) == Places{{1, {12}}, {3, {30}}, {5, {51}}}));
+    query.hobbyMember = false;
+    query.witch = true;
+    CHECK((placesFrom(11, query) == Places{{1, {12}}, {3, {30}}, {8, {80, 81}}}));
+    CHECK((placesFrom(41, query) == Places{{4, {40, 43}}}));
+    query.grave = true;
+    for (const auto& place : placesFrom(11, query)) {
+        CHECK(place.first != 8);
+    }
 }
 
 void tripsOnVacationStayThere() {

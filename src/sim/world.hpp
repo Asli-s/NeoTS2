@@ -2301,6 +2301,7 @@ public:
         bool hobbyMember = false;    // the traveller is a member of a secret hobby lot
         std::uint32_t hobbies = 0;   // and of which hobbies' (see hobbyLotMemberships)
         bool secretLotMap = false;   // the traveller holds the map to the vacation place's secret lot
+        bool witch = false;          // the traveller is a witch, who may visit the witches' secret lots
     };
     // A trip leads to the main neighborhood and its sub-neighborhoods. A vacation place offers only
     // its own lots and is not offered elsewhere, and colleges are offered only to students. On

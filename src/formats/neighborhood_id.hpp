@@ -27,10 +27,14 @@ struct NeighborhoodId {
     // The pack a sub-neighborhood comes from, as the game numbers packs (1 University, 2 Nightlife,
     // 10 the vacation destinations), 0 for a main one. Before version 8 it follows the type.
     std::int32_t pack = 0;
-    std::int32_t flags = 0;   // meaning not known yet
+    std::int32_t flags = 0;   // 0x04 a pack's own hidden place, 0x08 never a destination
     std::array<std::int32_t, 4> seasons{1, 2, 3, 0};  // the season of each quadrant
 
     bool isSub() const { return type != 1; }
+    // The hidden place of Free Time's hobby lots, and that of Apartment Life's witch lots.
+    bool isHobbyWorld() const { return isHiddenPlaceOf(13); }
+    bool isMagicalWorld() const { return isHiddenPlaceOf(16); }
+    bool isHiddenPlaceOf(std::int32_t ofPack) const { return pack == ofPack && (flags & 0x04) != 0; }
 };
 
 // Reads the record as the game does, filling what older versions lack from the type.
