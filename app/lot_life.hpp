@@ -1384,6 +1384,8 @@ private:
     // categories (taking off removes one copy), each face overlay joins or leaves the face, and the
     // Sim wears its outfit again. A toggle waits while the catalogs load.
     void wearLookToggles(ts2::scene::Scene& scene);
+    void toggleVampireParts(const std::function<void(const std::function<void(ts2::scene::AgeData&)>&)>& editLists,
+                            const ts2::scene::SpecialOutfitSim& who, bool on);
     // Puts what shoppers bought into their age data before their scripts' outfit changes draw it.
     void wearBoughtClothes(const ts2::scene::Scene& scene);
     // Changes a Sim's age data, saved with its look. The Sim is drawn with it only when its script

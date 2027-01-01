@@ -234,7 +234,7 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
         throw Stop{Outcome::Unsupported, "Change Material mode " + hex(o[13], 2) + " not implemented", ""};
     }
     const std::uint8_t flags = o[2];
-    SimObject* target = world().find(read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f));
+    SimObject* target = world().findIncludingRemoved(read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f));
     if (target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", "Change Material"};
     }
@@ -245,7 +245,7 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
         if (!fromSource) {
             return ownTexts(f);
         }
-        const SimObject* source = world().find(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f));
+        const SimObject* source = world().findIncludingRemoved(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f));
         if (source == nullptr) {
             throw Stop{Outcome::Error, "could not find object reference", "Change Material source"};
         }
@@ -300,7 +300,7 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
         material = content::lotPictureMaterial(content::paintingName(pictureNumber()));
     } else if (!(flags & (kMaterialGlobal | kMaterialSemiGlobal))) {
         const SimObject* recolored = (flags & kMaterialFromSource)
-                                         ? world().find(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f))
+                                         ? world().findIncludingRemoved(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f))
                                          : target;
         if (recolored != nullptr && materialIndex + 1 < recolored->materialNames.size()) {
             material = recolored->materialNames[materialIndex + 1];
@@ -441,7 +441,7 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
 //   byte 12, 13-14  the atlas frame, object or neighbor (owner, data)
 //   byte 15      the texture's entry of string table 0x95: the object's own, its semi-global's or the global one
 // A multi-tile part plays on the lead object's node, with its own slots' bones. Modes 10 to 13 switch all
-// of the object's effects to state 0 to 3 of their state lists. Lists are not done yet.
+// of the object's effects to state 0 to 3 of their state lists. Mode 7 is not done yet.
 bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint16_t kEffectNames = 0x8F, kEffectTextures = 0x95;
     constexpr std::uint16_t kFlagObjectPicture = 0x4, kFlagNeighborPicture = 0x10, kFlagTextureAndFrame = 0x20, kFlagToken = 0x100, kFlagMemoryPicture = 0x200,
@@ -456,7 +456,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const int mode = o[0];
     const std::int16_t objectId = read(o[1], static_cast<std::uint16_t>(o[2] | o[3] << 8), f);
-    const SimObject* object = world().find(objectId);
+    const SimObject* object = world().findIncludingRemoved(objectId);
     if (object == nullptr) {
         throw Stop{Outcome::Error, "effect's object does not exist", std::to_string(objectId)};
     }
@@ -540,7 +540,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
                 target = type != nullptr ? &type->definition : nullptr;
             } else {
                 const std::int16_t id = value();
-                const SimObject* shown = world().find(id);
+                const SimObject* shown = world().findIncludingRemoved(id);
                 if (shown == nullptr) {
                     throw Stop{Outcome::Error, "effect picture's object does not exist", std::to_string(id)};
                 }
@@ -577,7 +577,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
             }
         } else if (flags & kFlagWant) {
             const std::int16_t id = value();
-            const SimObject* shown = world().find(id);
+            const SimObject* shown = world().findIncludingRemoved(id);
             if (shown == nullptr || !shown->isPerson()) {
                 throw Stop{Outcome::Error, "effect picture's object is not a Sim", std::to_string(id)};
             }
@@ -996,7 +996,7 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         return true;
     }
     if (std::find(std::begin(kPickerDialogs), std::end(kPickerDialogs), type) != std::end(kPickerDialogs)) {
-        const SimObject* stack = world().find(stackObject());
+        const SimObject* stack = world().findIncludingRemoved(stackObject());
         if (stack != nullptr && stack->arrays.empty()) {
             throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
         }
@@ -2482,7 +2482,7 @@ std::optional<bool> Execution::cameraControl(const bhav::Instruction& in, Frame&
         return std::nullopt;
     }
     if (f.cameraStep == 1) {
-        const SimObject* stack = world().find(stackObject());
+        const SimObject* stack = world().findIncludingRemoved(stackObject());
         if (stack == nullptr) {
             f.cameraStep = 0;
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
@@ -2711,7 +2711,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     if (o[4] == kPlaceOnTopOfMe || o[4] == kPlaceInMyHand) {
         container = &me();
     } else if (o[4] == kPlaceInStackObjectSlot || o[4] == kPlaceInSlotOfObjectInTemp0) {
-        container = world().find(o[4] == kPlaceInStackObjectSlot ? stackObject() : thread_.temps[0]);
+        container = world().findIncludingRemoved(o[4] == kPlaceInStackObjectSlot ? stackObject() : thread_.temps[0]);
         if (container == nullptr) {
             return false;
         }
@@ -2725,7 +2725,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                           Tile{static_cast<std::uint8_t>(container->x >> 16), static_cast<std::uint8_t>(container->y >> 16),
                                static_cast<std::uint8_t>(container->level)}};
     } else if (o[4] == kPlaceInFrontOfStackObject) {
-        spot = tileInFront(world().find(stackObject()), true);
+        spot = tileInFront(world().findIncludingRemoved(stackObject()), true);
         if (!spot) {
             return false;
         }
@@ -2745,8 +2745,8 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
         }
         const std::int16_t id = o[4] == kPlaceBelowObjectInParam0 ? slotAt(f.params, 0, "param")
                                                                    : slotAt(f.locals, static_cast<std::int8_t>(o[6]), "local");
-        const SimObject* below = id != 0 ? world().find(id) : nullptr;
-        if (below == nullptr || below->removed || below->x == kOffLot || below->y == kOffLot) {
+        const SimObject* below = id != 0 ? world().findIncludingRemoved(id) : nullptr;
+        if (below == nullptr || below->x == kOffLot || below->y == kOffLot) {
             return false;
         }
         spot = CreateSpot{below->x, below->y, below->level, below->tile};
@@ -2826,7 +2826,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
 // Create Object's Copy Materials (byte 10 bit 1): the new object gets the recolours of the object in my temp
 // 5.
 void Execution::copyMaterials(SimObject& created) {
-    const SimObject* from = world().find(thread_.temps[5]);
+    const SimObject* from = world().findIncludingRemoved(thread_.temps[5]);
     if (from == nullptr) {
         throw Stop{Outcome::Error, "copy-materials source in temp 5 does not exist", std::to_string(thread_.temps[5])};
     }
@@ -2869,7 +2869,7 @@ bool Execution::createParts(const ObjectType& master, const std::optional<Create
 
 // Create Object's flag 0x20. Without a stack object the new object keeps its facing.
 void Execution::faceLikeStackObject(SimObject& created, std::uint8_t flags) {
-    const SimObject* like = (flags & kCreateFaceLikeStackObject) ? world().find(stackObject()) : nullptr;
+    const SimObject* like = (flags & kCreateFaceLikeStackObject) ? world().findIncludingRemoved(stackObject()) : nullptr;
     if (like != nullptr && like->data[kDirectionField] != created.data[kDirectionField]) {
         turnTo(created, like->data[kDirectionField]);
     }
@@ -2944,7 +2944,7 @@ bool Execution::refresh(const bhav::Instruction& in) {
     if (whose != 0 && whose != 1) {
         throw Stop{Outcome::Error, "bad parameter to the refresh primitive", std::to_string(whose)};
     }
-    if (whose == 1 && world().find(stackObject()) == nullptr) {
+    if (whose == 1 && world().findIncludingRemoved(stackObject()) == nullptr) {
         throw Stop{Outcome::Error, "no stack object present when required", std::to_string(stackObject())};
     }
     if (what < 0 || what > 2) {
@@ -3147,7 +3147,7 @@ int Execution::scriptRunTree(const std::string& name, std::int16_t stackObject, 
 //   byte 4        flags: bit 1 one receiver, the object (byte 5, 6-7), true. Bit 0 the room
 //                 filter takes (byte 5, 6-7) instead of my room
 //   byte 3        who receives otherwise: 0 Sims with person data 0x20 = 0, 2 and 4 with 0x20 = 2,
-//                 1, 3 and 5 every Sim, 6 every object that is not a Sim, 7 every object
+//                 1, 3 and 5 every Sim, 6 every object that is not a Sim, 7 every object, else nobody
 //   byte 0        of those, 0 the ones in my room, 1 on my level, 3 the ones indoors (and off the
 //                 lot), 4 the ones outdoors, anything else all of them
 // A broadcast is true when anyone received it (a receiver without a handler counts).
@@ -3183,8 +3183,8 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
     const std::uint8_t flags = o[4];
     if (flags & 0x02) {
         const std::int16_t id = read(o[5], data(6), f);
-        SimObject* receiver = world().find(id);
-        if (receiver == nullptr || receiver->removed) {
+        SimObject* receiver = world().findIncludingRemoved(id);
+        if (receiver == nullptr) {
             throw Stop{Outcome::Error, "message receiver does not exist", std::to_string(id)};
         }
         send(*receiver);
@@ -3210,7 +3210,7 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
                           : !person  ? false
                           : who == 0 ? kind == 0
                           : who == 2 || who == 4 ? kind == 2
-                                                 : true;
+                                                 : who <= 5;
         const bool near = where == kInMyRoom    ? s.data[kRoomDataField] == room
                           : where == kOnMyLevel ? s.level == level
                           : where == kIndoors   ? !outdoors(s)
@@ -3252,7 +3252,7 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
 bool Execution::onTimer(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t flags = o[5];
-    SimObject& target = stack();
+    SimObject& target = stackData();
     const std::int32_t time = flags & 0x08 ? thread_.temps[1] : static_cast<std::uint16_t>(o[0] | o[1] << 8);
     const auto tree = static_cast<std::uint16_t>(o[3] | o[4] << 8);
     auto& timers = target.timers;
@@ -3303,7 +3303,7 @@ bool Execution::onTimer(const bhav::Instruction& in, Frame& f) {
 // for Input, its param 0 (the ticks left, as those trees use them) becomes 0, so a wait counted
 // there ends, and a Sleep is over whichever param it counts. Anything else is left alone. Always true.
 bool Execution::notifyOutOfIdle() {
-    SimObject& target = stack();
+    SimObject& target = stackData();
     if (target.thread.frames.empty()) {
         return true;
     }
@@ -3354,7 +3354,7 @@ bool Execution::testObjectType(const bhav::Instruction& in, Frame& f) {
     if (flags & kTestNeighborId) {
         const SavedNeighbor* neighbor = world().neighbor(id);
         type = neighbor != nullptr ? code_.objectType(neighbor->guid) : nullptr;
-    } else if (object = world().find(id); object != nullptr) {
+    } else if (object = world().findIncludingRemoved(id); object != nullptr) {
         type = code_.objectType(object->definition.guid());
     }
     if (object == nullptr && type == nullptr) {

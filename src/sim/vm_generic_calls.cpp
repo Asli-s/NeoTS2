@@ -40,7 +40,7 @@ std::uint32_t joined(std::int16_t high, std::int16_t low) {
 } // namespace
 
 void Execution::giveBeachJewelry() {
-    const SimObject* sim = world().find(thread_.temps[0]);
+    const SimObject* sim = world().findIncludingRemoved(thread_.temps[0]);
     const auto& jewelry = world().beachJewelry();
     if (sim == nullptr || !sim->isPerson() || !jewelry) {
         return;
@@ -100,7 +100,7 @@ std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
     case kAddOutfitObject: return addOutfitObjectToFamily();
     case kScaledPersonData: return setScaledPersonData();
     case kFitsWhereItStands: {
-        SimObject* object = world().find(stackObject());
+        SimObject* object = world().findIncludingRemoved(stackObject());
         if (object == nullptr) {
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
         }
@@ -115,7 +115,7 @@ std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
     }
     case kWorkOutfitFits: return workOutfitFits();
     case kStartOver:
-        if (const SimObject* object = world().find(temps[0]); object != nullptr && startOver) {
+        if (const SimObject* object = world().findIncludingRemoved(temps[0]); object != nullptr && startOver) {
             startOver(object->id);
         }
         return true;
@@ -276,7 +276,7 @@ bool Execution::setScaledPersonData() {
 
 // The stack object gets zits (temp 0 = 1) or loses them.
 bool Execution::setZits() {
-    SimObject* sim = world().find(stackObject());
+    SimObject* sim = world().findIncludingRemoved(stackObject());
     if (sim == nullptr) {
         throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
     }
@@ -325,7 +325,7 @@ bool Execution::workOutfitFits() {
         return false;
     }
     std::uint32_t simAge = 0xFFFFFFFFu, simGender = 0xFFFFFFFFu;
-    if (const SimObject* sim = world().find(thread_.temps[1]); sim != nullptr && sim->isPerson()) {
+    if (const SimObject* sim = world().findIncludingRemoved(thread_.temps[1]); sim != nullptr && sim->isPerson()) {
         simAge = ageFlagOf(*sim);
         const std::int16_t gender = sim->personData[kGenderPersonData];
         simGender = gender == 1 ? 1u : gender == 0 ? 2u : 0xFFFFFFFFu;

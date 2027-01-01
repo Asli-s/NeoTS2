@@ -38,7 +38,7 @@ constexpr std::uint32_t kDebugLine = 0x80;
 constexpr std::uint32_t kOnSelf = 0x00100000;
 // The person data Free Will's check reads (see findBestInteraction).
 constexpr std::size_t kPersonTypePersonData = 0x20, kSelectionFlagsPersonData = 0x9E, kPersonFlagsData = 0x54;
-constexpr std::int16_t kSelectable = 0x01, kFreeWillCheckFlag = 0x800;
+constexpr std::int16_t kSelectable = 0x01, kRoommate = 0x800;
 constexpr std::uint32_t kJoinableFlag = 0x2;
 constexpr std::uint32_t kHoldsNestedFlag = 0x4000, kNestedFlag = 0x8000;
 // The line names its own queue icon (an object type and picture).
@@ -641,12 +641,13 @@ std::optional<FoundInteraction> findBestInteraction(const InteractionSearch& sea
     SimObject& me = search.me;
     const std::uint64_t tick = search.world.ticks();
     me.data[kTreeTableEntryField] = -1;
+    me.personData[kLastAutonomyObjectPersonData] = -1;
     // With Free Will off the game skips the search for a human Sim that is not an NPC (Person Type
-    // 0), is selectable (bit 1 of Selection Flags) and lacks bit 0x800 of person data 0x54, whose
-    // meaning is not known yet. Pets keep choosing for themselves.
+    // 0), is selectable (bit 1 of Selection Flags) and is no roommate (bit 0x800 of person data 0x54).
+    // Pets keep choosing for themselves.
     const bool stoppedByFreeWill = !search.freeWill && me.personData[kPersonTypePersonData] == 0 &&
                                    (me.personData[kSelectionFlagsPersonData] & kSelectable) != 0 &&
-                                   me.personData[kSpeciesPersonData] == 0 && (me.personData[kPersonFlagsData] & kFreeWillCheckFlag) == 0;
+                                   me.personData[kSpeciesPersonData] == 0 && (me.personData[kPersonFlagsData] & kRoommate) == 0;
     if (stoppedByFreeWill || me.autonomyTick == tick) {
         return std::nullopt;
     }

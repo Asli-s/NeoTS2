@@ -342,7 +342,7 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& sim = me();
     const std::int16_t targetId = read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f);
-    SimObject* target = world().find(targetId);
+    SimObject* target = world().findIncludingRemoved(targetId);
     if (target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(targetId)};
     }
@@ -513,14 +513,14 @@ std::string Execution::handOffClipText(std::uint32_t owner, const SimObject* sim
 //              that one began fading out (each when within 140 ms of now), 0x20 the lists are the
 //              running tree's code, not the object's, 0x80 not hurryable
 // It plays once, or temp 1 times (-1: until Animate Stop, 0 or below -1 is an error), carries on at
-// once and leaves the last pose. A missing clip plays nothing. Byte 10 flag 0x40 changes how the clip
-// plays (not known yet), and it plays as without it. A Sim shows nothing yet (AN-23).
+// once and leaves the last pose. A missing clip plays nothing. Byte 10 flag 0x40 only
+// refreshes the object's routing footprint as the clip ends. A Sim shows nothing yet (AN-23).
 bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint8_t kFlipFromTemp3 = 0x01, kForSimInTemp5 = 0x02, kRunningTreeCode = 0x20, kNotHurryable = 0x80,
                            kPlaysFromTemp1 = 0x20;
     const auto& o = in.operands;
     const std::int16_t targetId = read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f);
-    SimObject* target = world().find(targetId);
+    SimObject* target = world().findIncludingRemoved(targetId);
     if (target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(targetId)};
     }
@@ -622,7 +622,7 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
     constexpr float kBlendMs = kAnimateFadeMs, kShortBlendMs = 70.0f;
     const auto& o = in.operands;
     const std::int16_t targetId = read(o[3], static_cast<std::uint16_t>(o[4] | o[5] << 8), f);
-    SimObject* target = world().find(targetId);
+    SimObject* target = world().findIncludingRemoved(targetId);
     if (target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(targetId)};
     }
@@ -1031,8 +1031,8 @@ void Execution::playHandOffClip(const Reaching& reach) {
 // rest with no fade: Snap Into's reset flag lays a served bowl flat as it goes from the hand to the
 // table. The game adds the reset pose beside the object's clips and stops none, so a clip played until
 // stopped plays on: the plumbob turns on as it snaps into the selected Sim's head. The engine holds one
-// clip per object, so such a clip keeps it. What the game does for a Sim here is not known yet, so a
-// Sim keeps its clips.
+// clip per object, so such a clip keeps it. The game does the same to a Sim, while here
+// a Sim keeps its clips.
 void Execution::resetObjectPose(SimObject& object) {
     static const std::string kResetPose = "o-generic-resettozero-pose";
     const auto& lengths = world().animationLengths();
@@ -1256,7 +1256,7 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     std::int16_t target = -1;
     if (!camera && !(o.flags & 0x01)) {
         target = read(o.owner, o.data, f);
-        if (world().find(target) == nullptr) {
+        if (world().findIncludingRemoved(target) == nullptr) {
             throw Stop{Outcome::Error, "could not find object reference", std::to_string(target)};
         }
     }
@@ -1278,7 +1278,7 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
         return true;
     }
     const bool checksRoom = (o.flags & 0x20) == 0;
-    const SimObject* seen = checksRoom && !camera ? world().find(target) : nullptr;
+    const SimObject* seen = checksRoom && !camera ? world().findIncludingRemoved(target) : nullptr;
     if (seen != nullptr && seen->data[kRoomDataField] != sim.data[kRoomDataField]) {
         return false;
     }

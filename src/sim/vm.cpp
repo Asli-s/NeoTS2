@@ -317,17 +317,6 @@ struct OwnStepCount {
     ~OwnStepCount() { steps = outer; }
 };
 
-// A tree run at once that fails or waits leaves its object in error until its next turn. A primitive the
-// engine doesn't run yet is our gap, not the object's error.
-void noteFailedAtOnce(SimObject& object, const RunResult& r) {
-    const bool failed = r.outcome == Outcome::Error || r.outcome == Outcome::StepLimit || r.outcome == Outcome::DepthLimit ||
-                        r.outcome == Outcome::MissingCode || r.outcome == Outcome::Sleeping;
-    if (failed && !object.failedRun) {
-        const std::string why = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.detail.empty() ? r.reason : r.reason + " " + r.detail;
-        object.failedRun = FailedRun{why, false, r.group, r.instance, r.pc};
-    }
-}
-
 // For an object whose run at once failed earlier, which runs nothing more until it is reset.
 RunResult refusedRun() {
     RunResult refused;
@@ -337,11 +326,31 @@ RunResult refusedRun() {
 
 }  // namespace
 
+// A tree run at once that fails or waits leaves its object in error until its next turn. A primitive the
+// engine doesn't run yet is our gap, not the object's error. When the tree itself doesn't exist, the run is
+// only false.
+void Vm::noteFailedAtOnce(SimObject& object, RunResult& r, std::string_view kind, std::int16_t stackObject) {
+    if (r.outcome == Outcome::MissingCode && r.group == 0) {
+        constexpr std::size_t kMostTold = 32;
+        if (missingTrees_.size() < kMostTold && missingTrees_.insert(r.detail).second) {
+            diag::warning(std::format("simulation: {} ({}) has no tree {} to run as {}, with object {}", object.definition.name, object.id, r.detail, kind, stackObject));
+        }
+        r.outcome = Outcome::False;
+        return;
+    }
+    const bool failed = r.outcome == Outcome::Error || r.outcome == Outcome::StepLimit || r.outcome == Outcome::DepthLimit ||
+                        r.outcome == Outcome::MissingCode || r.outcome == Outcome::Sleeping;
+    if (failed && !object.failedRun) {
+        const std::string why = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.detail.empty() ? r.reason : r.reason + " " + r.detail;
+        object.failedRun = FailedRun{why, false, r.group, r.instance, r.pc};
+    }
+}
+
 RunResult Vm::runOnce(SimObject& me, std::uint32_t codeGroup, std::uint16_t tree, std::span<const std::int16_t> args) {
     ThreadState scratch;
     scratch.codeGroup = codeGroup;
-    const RunResult r = execute(scratch, codeGroup, &me, &tree, args);
-    noteFailedAtOnce(me, r);
+    RunResult r = execute(scratch, codeGroup, &me, &tree, args);
+    noteFailedAtOnce(me, r, "an object function", 0);
     return r;
 }
 
@@ -359,7 +368,7 @@ RunResult Vm::runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     if (!keepTemps) {
         me.thread.temps = event.temps;
     }
-    noteFailedAtOnce(me, r);
+    noteFailedAtOnce(me, r, "an event", stackObject);
     return r;
 }
 
@@ -391,7 +400,7 @@ RunResult Vm::runCheck(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     r.steps = stepsUsed_;
     releaseWaiting(check);
     me.thread.temps = check.temps;
-    noteFailedAtOnce(me, r);
+    noteFailedAtOnce(me, r, "a check", stackObject);
     return r;
 }
 

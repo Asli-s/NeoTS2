@@ -2708,9 +2708,8 @@ bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std
         const slot::Entry& entry = type->containerSlotEntries[static_cast<std::size_t>(slot)];
         std::optional<ModelBone> bone;
         if (isBoneSlot(entry) && world_.modelBones()) {
-            if (const auto names = slotBoneNames(code_, *type, entry.bone)) {
-                bone = modelJoint(world_, *holder, slotJointNames(*names).front());
-            }
+            const auto names = slotBoneNames(code_, *type, entry.bone);
+            bone = jointOrMiddle(world_, *holder, slotJointNames(names.value_or(std::string())).front());
         }
         const SnapTarget point = routingSlotTarget(*holder, entry, bone).value_or(SnapTarget{holder->x, holder->y, holder->level, std::nullopt});
         if (lockedTileRefusal(world_, *held, point)) {
@@ -3063,8 +3062,7 @@ void LotSimulation::resetFailed(std::int16_t id, std::span<const std::int16_t> i
 // Frees removed objects. What the lot saved for each of them is dropped first: a new object can be
 // given the id and is made fresh.
 // The game's delete first runs the object's On Delete (OBJf 0x31), on every part of a multi-tile
-// object. A car asks for a trip's lot change from it once it has driven away. The order the parts
-// run in is not known yet.
+// object. A car asks for a trip's lot change from it once it has driven away.
 // A deleted object runs Placement (OBJf 9) and Pickup (OBJf 10) again, then object data 0x19 and 0x3E become
 // 0 and it runs Cleanup (OBJf 3), or Placement and Pickup once more without one. The parts of a multi-tile
 // object run only Pickup and Cleanup, while the other parts are still there.

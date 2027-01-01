@@ -569,7 +569,7 @@ bool Execution::arrayOperation(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject* object = &me();
     if (o[2] != 0) {
-        object = world().find(stackObject());
+        object = world().findIncludingRemoved(stackObject());
         if (object == nullptr) {
             throw Stop{Outcome::Error, "stack number out of range", std::to_string(stackObject())};
         }

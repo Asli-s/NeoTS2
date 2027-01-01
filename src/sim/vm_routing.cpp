@@ -96,9 +96,9 @@ bool Execution::rayTrace(const bhav::Instruction& in, Frame& f) {
         return false;
     }
     auto object = [&](std::uint8_t scope, std::uint8_t low, std::uint8_t high) {
-        SimObject* found = world().find(read(scope, static_cast<std::uint16_t>(low | high << 8), f));
+        SimObject* found = world().findIncludingRemoved(read(scope, static_cast<std::uint16_t>(low | high << 8), f));
         if (found != nullptr && found->data[kLeadTileField] != 0) {
-            found = world().find(found->data[kLeadTileField]);
+            found = world().findIncludingRemoved(found->data[kLeadTileField]);
         }
         if (found == nullptr) {
             throw Stop{Outcome::Error, "could not find object reference", "RayTrace"};
@@ -155,8 +155,8 @@ bool Execution::rayTrace(const bhav::Instruction& in, Frame& f) {
 //   bytes 0-1  the slot number, or the param or local holding it
 //   bytes 2-3  where it comes from: 0 a param, 1 the number (temp 0 with byte 4 bit 1), 2 a global
 //              slot, 3 a local. From a param, the number or a local, 1000 and up is global slot n - 1000
-//   byte 4     bit 0: no failure feedback tree. Bit 3: flag 0x8000, "allow different altitudes"
-//              (effect not known yet). These replace the slot's own flags 0x4000 and 0x8000.
+//   byte 4     bit 0: no failure feedback tree. Bit 3: flag 0x8000, which lets the walk end at another
+//              height or on a slope. These replace the slot's own flags 0x4000 and 0x8000.
 //              Bit 4: bytes 9-10 and 11-12 name a lead-in tree
 //   bytes 9-10   how long before the walk's end the lead-in tree runs, in milliseconds
 //   bytes 11-12  the lead-in tree, 0 for none (see runLeadIn)
@@ -1880,8 +1880,8 @@ bool Execution::getDistanceTo(const bhav::Instruction& in, Frame& f) {
     }
     const std::int16_t fromId = (o[2] & 0x01) ? read(o[3], static_cast<std::uint16_t>(o[4] | o[5] << 8), f)
                                               : read(owner::kMyData, 0x0B, f);
-    const SimObject* from = world().find(fromId);
-    const SimObject* to = world().find(stackObject());
+    const SimObject* from = world().findIncludingRemoved(fromId);
+    const SimObject* to = world().findIncludingRemoved(stackObject());
     if (from == nullptr || to == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference",
                    std::to_string(from == nullptr ? fromId : stackObject())};
@@ -1903,11 +1903,11 @@ bool Execution::getDirectionTo(const bhav::Instruction& in, Frame& f) {
     const bool explicitObject = (o[4] & 0x01) != 0;
     const std::int16_t fromId = explicitObject ? read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f)
                                                : read(owner::kMyData, 0x0B, f);
-    const SimObject* from = world().find(fromId);
+    const SimObject* from = world().findIncludingRemoved(fromId);
     if (from == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(fromId)};
     }
-    const SimObject& to = stack();
+    const SimObject& to = stackData();
     const float dx = static_cast<float>(to.x) / 65536.0f - static_cast<float>(from->x) / 65536.0f;
     const float dy = static_cast<float>(to.y) / 65536.0f - static_cast<float>(from->y) / 65536.0f;
     std::int16_t result = 0;

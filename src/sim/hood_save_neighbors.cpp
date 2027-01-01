@@ -108,7 +108,7 @@ int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::
 int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     std::vector<std::uint32_t> made;
     std::set<std::int16_t> given(world.addedNeighbors().begin(), world.addedNeighbors().end());
-    given.insert(world.parentsGivenGenes().begin(), world.parentsGivenGenes().end());
+    given.insert(world.givenGenes().begin(), world.givenGenes().end());
     for (const std::int16_t id : given) {
         const SavedNeighbor* neighbor = world.neighbor(id);
         const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(id));

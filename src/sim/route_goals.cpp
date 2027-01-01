@@ -337,43 +337,63 @@ std::uint32_t slotAnchorName(CodeSource& code, const ObjectType& type, std::int1
     return first.empty() ? 0 : hash::crc32(first);
 }
 
-std::optional<ModelBone> modelJoint(const World& world, const SimObject& object, const std::string& name) {
+namespace {
+
+constexpr float kPi = 3.14159265f;
+
+// Null for the lead itself and for an object of one tile.
+const SimObject* otherLead(const World& world, const SimObject& object) {
     constexpr std::size_t kLeadField = 0x13;
-    constexpr float kPi = 3.14159265f;
-    if (!world.modelBones()) {
-        return std::nullopt;
-    }
     const std::int16_t leadId = object.data[kLeadField];
-    if (leadId == 0 || leadId == object.id) {
-        return world.modelBones()(object.id, name);
-    }
-    const SimObject* lead = world.find(leadId);
-    const auto joint = lead != nullptr ? world.modelBones()(lead->id, name) : std::nullopt;
-    if (!joint) {
-        return std::nullopt;
-    }
+    return leadId == 0 || leadId == object.id ? nullptr : world.find(leadId);
+}
+
+ModelBone fromPart(const SimObject& object, const SimObject& lead, const ModelBone& joint) {
     // The joint's offset from the lead, turned as routingSlotTarget turns it (on the world's axes,
     // the position's y and x), moved to the part, and turned back with the part's facing.
     const auto turned = [](float x, float y, int facing, float sign) {
         const float angle = sign * static_cast<float>(2 - facing) * kPi / 4;
         return std::pair<float, float>{x * std::cos(angle) - y * std::sin(angle), x * std::sin(angle) + y * std::cos(angle)};
     };
-    auto [alongY, alongX] = turned(joint->x, joint->y, lead->data[1] & 7, 1);
-    alongY += tiles(lead->y) - tiles(object.y);
-    alongX += tiles(lead->x) - tiles(object.x);
+    auto [alongY, alongX] = turned(joint.x, joint.y, lead.data[1] & 7, 1);
+    alongY += tiles(lead.y) - tiles(object.y);
+    alongX += tiles(lead.x) - tiles(object.x);
     const auto [x, y] = turned(alongY, alongX, object.data[1] & 7, -1);
-    return ModelBone{x, y, joint->yaw, joint->z};
+    return ModelBone{x, y, joint.yaw, joint.z, joint.missing};
+}
+
+} // namespace
+
+std::optional<ModelBone> modelJoint(const World& world, const SimObject& object, const std::string& name) {
+    if (!world.modelBones()) {
+        return std::nullopt;
+    }
+    const SimObject* lead = otherLead(world, object);
+    const auto joint = world.modelBones()(lead != nullptr ? lead->id : object.id, name);
+    return joint && lead != nullptr ? fromPart(object, *lead, *joint) : joint;
+}
+
+std::optional<ModelBone> jointOrMiddle(const World& world, const SimObject& object, const std::string& name) {
+    if (!world.modelBones()) {
+        return std::nullopt;
+    }
+    if (const auto joint = name.empty() ? std::nullopt : modelJoint(world, object, name)) {
+        return joint;
+    }
+    const ModelBone middle{0, 0, kPi / 2, 0, true};
+    const SimObject* lead = otherLead(world, object);
+    return lead != nullptr ? fromPart(object, *lead, middle) : middle;
 }
 
 std::vector<std::optional<ModelBone>> slotJoints(const World& world, CodeSource& code, const SimObject& owner, const slot::Entry& entry,
                                                  std::uint32_t group) {
     constexpr std::uint16_t kModelBones = 0x90;
     std::vector<std::optional<ModelBone>> joints;
-    if (isBoneSlot(entry) && entry.bone >= 0 && world.modelBones()) {
-        if (const auto names = code.dataName(code.ownCodeGroup(group), kModelBones, static_cast<std::size_t>(entry.bone))) {
-            for (const auto& name : slotJointNames(*names)) {
-                joints.push_back(modelJoint(world, owner, name));
-            }
+    if (isBoneSlot(entry) && world.modelBones()) {
+        const auto names = entry.bone >= 0 ? code.dataName(code.ownCodeGroup(group), kModelBones, static_cast<std::size_t>(entry.bone))
+                                           : std::nullopt;
+        for (const auto& name : slotJointNames(names.value_or(std::string()))) {
+            joints.push_back(jointOrMiddle(world, owner, name));
         }
     }
     return joints;

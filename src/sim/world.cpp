@@ -192,10 +192,10 @@ void World::changePetGenes(std::int16_t id, const Genome& genes) {
     }
 }
 
-void World::keepParentGenes(std::int16_t id, Genome genes) {
+void World::keepMadeGenes(std::int16_t id, Genome genes) {
     if (hood_ && hood_->neighbors.contains(id)) {
         ownNeighborhood().neighbors.at(id).genes = std::move(genes);
-        parentsGivenGenes_.insert(id);
+        givenGenes_.insert(id);
     }
 }
 

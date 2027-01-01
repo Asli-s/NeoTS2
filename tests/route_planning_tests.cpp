@@ -2539,6 +2539,9 @@ void snapUsesTheSlotsBone() {
     });
     CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
     CHECK(me.x == 405012 && me.y == 1515323 && me.data[1] == 5);
+    world.setModelBones([](std::int16_t, const std::string&) -> std::optional<ts2::sim::ModelBone> { return std::nullopt; });
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
+    CHECK(me.x == chair.x && me.y == chair.y && me.data[1] == 0);
 }
 
 // Leaves split along item edges down to an eighth of a tile. Floor walks, walls block, joints cost,

@@ -734,7 +734,7 @@ void LotLife::aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kin
 // object is.
 ts2::scene::SceneRays::Point LotLife::rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene) {
     ts2::scene::SceneRays::Point placed{static_cast<std::uint32_t>(point.object), point.kind, point.slot};
-    const auto* object = sim_->world().find(point.object);
+    const auto* object = sim_->world().findIncludingRemoved(point.object);
     if (object == nullptr || (point.kind != 1 && point.kind != 2)) {
         return placed;
     }

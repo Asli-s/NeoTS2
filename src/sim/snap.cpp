@@ -1,6 +1,5 @@
 #include "sim/snap.hpp"
 
-#include "diag/log.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/turn.hpp"
@@ -82,7 +81,7 @@ std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::
     // the position's y and x.
     float offsetX = atBone ? bone->x : slot.x, offsetY = atBone ? bone->y : -slot.y;
     // Out is the way the bone's or the slot's own back faces.
-    if (const float push = slotPush(slot, radius); push != 0) {
+    if (const float push = atBone && bone->missing ? 0 : slotPush(slot, radius); push != 0) {
         const float turn = atBone ? bone->yaw : static_cast<float>(-slotFacing(slot)) * kPi / 4;
         offsetX += push * std::sin(turn);
         offsetY -= push * std::cos(turn);
@@ -211,7 +210,7 @@ SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapT
     // The game tests walls only for a move that changes both x and y, so a straight move along a
     // tile row passes. Only walls and fences with a covering count, so a stage's edges don't stop
     // a Sim stepping off its stairs. A piece with a door in it lets the move through. Of several
-    // pieces crossed the game asks about one, and which is not known yet, so here all need a door.
+    // pieces crossed the game asks only the first in its wall list. Here all need a door.
     const bool slants = object.x != target.x && object.y != target.y;
     if (target.checkWalls && slants && object.level == target.level && onLot(fromX, fromY) &&
         wallCrosses(world.snapWalls(), object.level - 1, fromX, fromY, toX, toY,

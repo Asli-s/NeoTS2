@@ -356,8 +356,9 @@ int objectManagerGetNeighborsWithRelationship(lua_State* L) {
 namespace {
 
 // Deletes an object and what its slots hold, those first. Slots nest only so deep, so a broken lot
-// can't recurse without end. A Sim in a slot is taken out and kept: the game keeps it only in some
-// containers and deletes it in others, which ones is not known yet.
+// can't recurse without end. A Sim in a slot is taken out and kept. In the game a Sim using the object
+// leaves it first, and one still in a slot is deleted too, unless the container is a Placeholder or a
+// character's template.
 void deleteWithContents(World& world, SimObject& object, int depth) {
     constexpr int kMostDepth = 16;
     if (depth < kMostDepth) {

@@ -181,4 +181,8 @@ struct SpecialOutfitSim {
 std::vector<const CatalogPart*> specialOutfitParts(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& collection,
                                                    const SpecialOutfitSim& sim);
 
+constexpr std::string_view kVampireFamily = "13ae91e7-b825-4559-82a3-0ead8e8dd7fd";
+// The body and the scalp of `family` for `sim`, each the first that fits its age, gender and species.
+std::vector<const CatalogPart*> creatureParts(const OutfitCatalog& catalog, std::string_view family, const SpecialOutfitSim& sim);
+
 } // namespace ts2::scene

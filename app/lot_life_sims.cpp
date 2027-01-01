@@ -1611,6 +1611,27 @@ bool LotLife::failSurgery(const ts2::sim::SimObject& sim) {
     return true;
 }
 
+void LotLife::toggleVampireParts(const std::function<void(const std::function<void(ts2::scene::AgeData&)>&)>& editLists,
+                                 const ts2::scene::SpecialOutfitSim& who, bool on) {
+    constexpr std::uint32_t kSkinCategory = 0x800;
+    const auto& catalog = outfitCatalog_.get();
+    const std::string family = ts2::scene::catalogGuid(std::string(ts2::scene::kVampireFamily));
+    if (!on) {
+        editLists([&](ts2::scene::AgeData& data) {
+            for (auto& [key, list] : data.lists) {
+                std::erase_if(list, [&](const ts2::scenegraph::Link& l) {
+                    const auto* part = ts2::scene::findPart(catalog, l);
+                    return part != nullptr && ts2::scene::catalogGuid(part->family) == family;
+                });
+            }
+        });
+        return;
+    }
+    for (const auto* part : ts2::scene::creatureParts(catalog, ts2::scene::kVampireFamily, who)) {
+        editLists([&](ts2::scene::AgeData& data) { data.lists[kSkinCategory << 16 | (part->parts & 0xFFFF)].push_back(part->key); });
+    }
+}
+
 void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
     constexpr std::size_t kCurrentOutfit = 0x08;
     constexpr std::uint32_t kCollectionType = 0x6C4F359D, kCollectionGroup = 0x4F184AA9, kPartProperties = 0xEBCF3E27;
@@ -1667,7 +1688,17 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
             who.skinTone = text("skincolor");
             who.hairTone = text("haircolor");
             const auto working = outfitData_.find(neighbor);
+            const auto editLists = [&](const auto& edit) {
+                edit(aged->second);
+                if (working != outfitData_.end()) {
+                    edit(working->second);
+                }
+            };
             for (const auto& toggle : toggles) {
+                if (toggle.vampire) {
+                    toggleVampireParts(editLists, who, toggle.on);
+                    continue;
+                }
                 const ts2::scenegraph::Link collection{kCollectionType, kCollectionGroup, toggle.collection, 0};
                 for (const auto* part : ts2::scene::specialOutfitParts(catalogBins_.get(), outfitCatalog_.get(), collection, who)) {
                     if (part->key.type != kPartProperties) {
@@ -1696,10 +1727,7 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
                                 list.erase(it);
                             }
                         };
-                        edit(aged->second);
-                        if (working != outfitData_.end()) {
-                            edit(working->second);
-                        }
+                        editLists(edit);
                     }
                 }
             }

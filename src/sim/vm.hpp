@@ -10,8 +10,10 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::sim {
@@ -339,6 +341,9 @@ private:
     // (check trees, Run Tree by Name on another object), which kMaxNestedRuns keeps few.
     int activeRuns_ = 0;
     std::size_t stepsUsed_ = 0;
+    // What runs at once were asked for though it doesn't exist, each told of once.
+    std::set<std::string> missingTrees_;
+    void noteFailedAtOnce(SimObject& object, RunResult& r, std::string_view kind, std::int16_t stackObject);
     // The step limit now, one for every thread as the game's: raised by a step that sees global 0x33
     // flag 1 set, and lowered again by one that sees it clear.
     std::size_t stepLimit_ = limits_.maxSteps;

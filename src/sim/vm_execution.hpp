@@ -152,8 +152,7 @@ constexpr std::size_t kNextQueuedObjectPersonData = 0x4F;
 // running sub-interaction while there is one (see noteSubQueue).
 constexpr std::size_t kCurrentIndexPersonData = 0x15;
 constexpr std::size_t kCurrentObjectPersonData = 0x50;
-// Whether the line of the interaction that started last is joinable. What its end does to this is
-// not known yet, so it is left as it was.
+// Whether the line of the interaction that started last is joinable. Its end leaves this as it was.
 constexpr std::size_t kCurrentJoinablePersonData = 0xA4;
 constexpr std::size_t kRunningIndexPersonData = 0x66;
 constexpr std::size_t kRunningObjectPersonData = 0x67;
@@ -403,8 +402,10 @@ constexpr std::uint8_t kShowMoneyTimesGenericCall = 0x1C;
 constexpr std::uint8_t kShowMoneyGenericCall = 0x48;
 // Draws the stack object's body again after its fitness changed.
 constexpr std::uint8_t kNewBodyGenericCall = 0x2A;
-// Generic calls not done yet: a vampire's look (0x45), a werewolf's look (0x4D), 0x0C and 0x4B.
-constexpr std::uint8_t kMissingGenericCalls[] = {0x0C, 0x45, 0x4B, 0x4D};
+// Generic calls not done yet: a werewolf's look (0x4D), 0x0C and 0x4B. No script of the game or known mod runs them.
+constexpr std::uint8_t kMissingGenericCalls[] = {0x0C, 0x4B, 0x4D};
+// Generic call 0x45 makes me a vampire, or for temp 0 = 0 takes it back (see toggleVampire).
+constexpr std::uint8_t kToggleVampireGenericCall = 0x45;
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
 // Generic call 0x21 marks the stack object's route footprint as changed. The route world updates
@@ -969,6 +970,8 @@ public:
     // The family's funds, the Budget's for the household playing the lot.
     std::int32_t fundsOf(std::uint32_t family);
     bool toggleSpecialOutfit();
+    bool toggleVampire();
+    static void queueLookToggle(SimObject& sim, SimObject::LookToggle toggle);
     std::string stackObjectTableText();
     std::string tableText(const SimObject* source);
     bool setHairOverride();
@@ -1031,7 +1034,7 @@ public:
     bool goToLot(std::int32_t lot, std::int32_t neighborhood);
     bool goHome(std::int16_t family);
     void giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_t parentA, std::int16_t parentB);
-    std::optional<Genome> parentGenes(std::int16_t neighbor);
+    std::optional<Genome> genesOf(std::int16_t neighbor);
     bool relationship(const bhav::Instruction& in, Frame& f);
     bool findWorstMotives(const bhav::Instruction& in);
     bool changeOutfit(const bhav::Instruction& in, Frame& f);
@@ -1119,7 +1122,6 @@ public:
     struct TokenPicture {
         std::int16_t neighbor = 0;
         std::uint32_t objectType = 0;
-        bool named = false;
     };
     TokenPicture pictureOf(const SimObject& object);
     std::string expandTokens(std::string text, Frame& f, TokenPicture& picture);
@@ -1430,7 +1432,7 @@ public:
 
     // Interactions: action strings, Find Best Object/Interaction, Idle for Input, Push Interaction
     // (vm_interactions.cpp).
-    void offerAction(const std::string& name, std::uint16_t flags, const Frame& f, bool namesNeighbor);
+    void offerAction(const std::string& name, std::uint16_t flags, const Frame& f);
     void offerAction(const std::string& name, const std::array<std::int16_t, 4>& params);
     void pushOffered(OfferedAction line);
     bool actionString(const bhav::Instruction& in, Frame& f);
@@ -1517,16 +1519,7 @@ private:
         return slotAt(object.personData, index, "person data");
     }
 
-    SimObject& stack() {
-        SimObject* object = world().find(stackObject());
-        if (object == nullptr) {
-            throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
-        }
-        return *object;
-    }
-
-    // Reading and writing the stack object's data also works on an object removed this tick: the
-    // game looks it up by id, which still finds objects waiting to be deleted.
+    // The stack object, also one a script removed this tick, as the game still finds those by id.
     SimObject& stackData() {
         SimObject* object = world().findIncludingRemoved(stackObject());
         if (object == nullptr) {

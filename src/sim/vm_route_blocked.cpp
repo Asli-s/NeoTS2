@@ -18,10 +18,11 @@ constexpr std::uint16_t kBlockedAnimationTree = 0x01BB, kAskToMoveAnimationTree 
                         kWaitingAnimationTree = 0x01BD;
 constexpr const char* kRouteBlockedTree = "CT - Route Blocked";
 constexpr const char* kPauseAlongRouteTree = "CT - Handle Pause Along Route";
-// Bit 0x2 of person data 0x9F lets any Sim ask it to move (the bit's name is not known yet).
+// Bit 0x2 of person data 0x9F lets any Sim ask it to move. A Sim carrying something sets it.
 constexpr std::size_t kAskablePersonData = 0x9F;
 constexpr std::int16_t kAlwaysAskable = 0x02;
-// A blocker with object data 8 bit 0x40 is waited for longer (the bit's meaning is not known yet).
+// A blocker with object data 8 bit 0x40, whose Idle for Input was told that something else waits in its
+// queue, is waited for longer.
 constexpr std::size_t kFlagsField = 8;
 constexpr std::int16_t kLongWaitFlag = 0x40;
 constexpr std::uint64_t kWaitTicks = 126, kLongWaitTicks = 420;

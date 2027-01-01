@@ -271,7 +271,7 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt,
                                    routingRadius(self));
         if (!target) {
-            throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
+            throw Stop{Outcome::Unsupported, "Snap slot's spot is out of range", std::to_string(slot)};
         }
         if (entry.routingInt >= 0) {
             if (static_cast<std::size_t>(entry.routingInt) >= owner->slots.size() || entry.routingInt > std::numeric_limits<std::int16_t>::max()) {
@@ -295,7 +295,7 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         const auto spot = routingSlotTarget(*owner, fromEntry, isBoneSlot(fromEntry) ? slotBone(*owner, type, fromEntry) : std::nullopt,
                                             routingRadius(self));
         if (!spot) {
-            throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(index)};
+            throw Stop{Outcome::Unsupported, "Snap slot's spot is out of range", std::to_string(index)};
         }
         fromSpot = self;
         fromSpot->x = spot->x;
@@ -438,14 +438,7 @@ std::optional<ModelBone> Execution::slotBone(const SimObject& object, const Obje
     const auto names = type != nullptr ? slotBoneNames(code_, *type, entry.bone)
                        : entry.bone >= 0 ? code_.dataName(kGlobalGroup, kBoneNamesTable, static_cast<std::size_t>(entry.bone))
                                          : std::nullopt;
-    if (!names || !world().modelBones()) {
-        return std::nullopt;
-    }
-    return modelJoint(object, slotJointNames(*names).front());
-}
-
-std::optional<ModelBone> Execution::modelJoint(const SimObject& object, const std::string& name) {
-    return sim::modelJoint(world(), object, name);
+    return sim::jointOrMiddle(world(), object, slotJointNames(names.value_or(std::string())).front());
 }
 
 // Snap Into: puts an object into a container's slot (a Sim's hand, a counter's top). Operands:

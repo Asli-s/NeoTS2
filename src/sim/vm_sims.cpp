@@ -1,6 +1,7 @@
 #include "sim/vm_execution.hpp"
 #include "sim/business_perks.hpp"
 #include "sim/character_file.hpp"
+#include "sim/game_sort.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/made_household.hpp"
 #include "sim/move_in_rules.hpp"
@@ -87,7 +88,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return true;
     }
     if (call == kUpdateFootprintGenericCall) {
-        if (world().find(stackObject()) == nullptr) {
+        if (world().findIncludingRemoved(stackObject()) == nullptr) {
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
         }
         world().markFootprintChanged(stackObject());
@@ -97,7 +98,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         const auto& t = thread_.temps;
         const bool times = call == kShowMoneyTimesGenericCall;
         const std::int16_t over = times ? t[1] : t[2];
-        if (world().find(over) != nullptr) {
+        if (world().findIncludingRemoved(over) != nullptr) {
             world().showMoney(over, times ? t[0] * (t[2] == 0 ? 1 : t[2]) : t[0] * 10000 + t[1]);
         }
         return true;
@@ -107,7 +108,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return true;
     }
     if (call == kNewBodyGenericCall) {
-        const SimObject* sim = world().find(stackObject());
+        const SimObject* sim = world().findIncludingRemoved(stackObject());
         if (sim == nullptr) {
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
         }
@@ -249,6 +250,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kLookToggleGenericCall) {
         return toggleSpecialOutfit();
     }
+    if (call == kToggleVampireGenericCall) {
+        return toggleVampire();
+    }
     if (call >= kAddWantSlotGenericCall && call <= kReadWantSlotsGenericCall) {
         return wantSlotsCall(call);
     }
@@ -261,7 +265,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     }
     if (call == kOverrideTreeTableGenericCall) {
         constexpr std::size_t kUseCountField = 0x3E;
-        SimObject* object = world().find(thread_.temps[0]);
+        SimObject* object = world().findIncludingRemoved(thread_.temps[0]);
         if (object == nullptr) {
             throw Stop{Outcome::Error, "object not found for Generic Sims Call 0x47", std::to_string(thread_.temps[0])};
         }
@@ -366,7 +370,7 @@ bool Execution::outfitsInformation() {
 // The game swaps the footprint index in, runs the test where the object stands and swaps it back. Off
 // the lot's bounds (as an object out of the world is) the test fails.
 bool Execution::fitsWithFootprint() {
-    SimObject* object = world().find(stackObject());
+    SimObject* object = world().findIncludingRemoved(stackObject());
     if (object == nullptr) {
         throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
     }
@@ -608,7 +612,7 @@ bool Execution::setSelectedSim() {
 // object is error 10, and me not being a person error 0x1C. Always true otherwise.
 bool Execution::setIconToStackObject() {
     const std::int16_t id = stackObject();
-    if (world().find(id) == nullptr) {
+    if (world().findIncludingRemoved(id) == nullptr) {
         throw Stop{Outcome::Error, "reference to tree parameter when no parameter exists", std::to_string(id)};
     }
     SimObject& self = me();
@@ -664,17 +668,45 @@ std::int32_t scaledFunds(std::int32_t value, std::int16_t percent) {
 // returns whether the collection gave the look a part, but every shipped caller ignores it, so ours
 // is true. Not a Sim is error 0x1C.
 bool Execution::toggleSpecialOutfit() {
-    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
     SimObject& self = me();
     if (!self.isPerson()) {
         throw Stop{Outcome::Error, "special outfit look on an object that isn't a Sim", std::to_string(self.id)};
     }
     const auto collection = static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[1])) << 16 |
                             static_cast<std::uint16_t>(thread_.temps[0]);
-    if (self.lookToggles.size() >= kMostPending) {
-        self.lookToggles.erase(self.lookToggles.begin());
+    queueLookToggle(self, {collection, thread_.temps[2] != 0});
+    return true;
+}
+
+void Execution::queueLookToggle(SimObject& sim, SimObject::LookToggle toggle) {
+    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
+    if (sim.lookToggles.size() >= kMostPending) {
+        sim.lookToggles.erase(sim.lookToggles.begin());
     }
-    self.lookToggles.push_back({collection, thread_.temps[2] != 0});
+    sim.lookToggles.push_back(toggle);
+}
+
+// The game's own scripts set the vampire bit (person data 0x54 bit 0x4) and the look themselves, while some mods
+// leave both to this call. A Sim without a character file is left as it is, which is true.
+bool Execution::toggleVampire() {
+    constexpr std::size_t kCreature = 0x54;
+    constexpr std::int16_t kVampire = 4;
+    constexpr std::string_view kPaleFace = "c9864628-d24d-40b0-bf44-f15c7b881b37", kTeeth = "5f20c195-0b99-4721-bed7-828e64c4b4fa";
+    SimObject& self = me();
+    if (!self.isPerson()) {
+        throw Stop{Outcome::Error, "a vampire's look on an object that isn't a Sim", std::to_string(self.id)};
+    }
+    const bool on = thread_.temps[0] != 0;
+    std::int16_t& creature = self.personData[kCreature];
+    const std::int16_t neighbor = world().neighborIdOf(self);
+    const auto& hasCharacterFile = world().hasCharacterFile();
+    if (on == ((creature & kVampire) != 0) || neighbor == 0 || !hasCharacterFile || !hasCharacterFile(neighbor)) {
+        return true;
+    }
+    creature = static_cast<std::int16_t>(on ? creature | kVampire : creature & ~kVampire);
+    queueLookToggle(self, {0, on, true});
+    queueFaceOverride(self, std::string(kPaleFace), on);
+    queueFaceOverride(self, std::string(kTeeth), on);
     return true;
 }
 
@@ -724,7 +756,7 @@ bool Execution::setHairOverride() {
 // only for a human.
 bool Execution::setFaceOverride() {
     std::string family = tableText(world().find(thread_.temps[4]));
-    SimObject* target = world().find(stackObject());
+    SimObject* target = world().findIncludingRemoved(stackObject());
     if (family.empty() || target == nullptr) {
         return false;
     }
@@ -744,8 +776,9 @@ void Execution::queueFaceOverride(SimObject& sim, std::string family, bool on) {
 }
 
 // Generic Sims Call 0x3C: the Sim's skin becomes the GUID the stack object's table text names, or
-// for temp 0 = 0 its own: DNA gene 6's dominant value, else gene 2's. No text or the all-zero GUID
-// is false. A Sim without a character file is true and keeps its skin. An object and a servo are false.
+// for temp 0 = 0 its own: DNA gene 6's dominant value, else gene 2's. A Sim without saved DNA gets
+// one from its age data first. No text or the all-zero GUID is false. A Sim without a character file
+// is true and keeps its skin. An object and a servo are false.
 bool Execution::setSkin() {
     SimObject& self = me();
     if (!self.isPerson()) {
@@ -759,9 +792,9 @@ bool Execution::setSkin() {
     std::string text;
     if (thread_.temps[0] != 0) {
         text = stackObjectTableText();
-    } else if (const SavedNeighbor* saved = world().neighbor(neighbor)) {
+    } else if (const auto genes = genesOf(neighbor)) {
         for (const std::uint32_t gene : {kSkinGene, kSkinAllelesGene}) {
-            if (const auto it = saved->genes.find(gene); it != saved->genes.end() && !it->second.dominant.empty()) {
+            if (const auto it = genes->find(gene); it != genes->end() && !it->second.dominant.empty()) {
                 text = it->second.dominant;
                 break;
             }
@@ -1027,7 +1060,7 @@ std::optional<std::int16_t> Execution::addNewCharacter(const NewCharacterKind& w
 std::optional<bool> Execution::makeNewCharacter(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t flags = o[9];
-    SimObject* holder = world().find(stackObject());
+    SimObject* holder = world().findIncludingRemoved(stackObject());
     if (holder == nullptr) {
         throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
     }
@@ -1158,8 +1191,8 @@ void Execution::nameNewCharacter(std::int16_t id, const ObjectType& type, int sp
 // Make New Character for babies of two parents (flag 0x01). Parents are bytes 6, 7-8 and 3, 4-5
 // (owner, data), a neighbor id with flag 0x02 or 0x04, else an object whose Sim names its neighbor.
 // Temp 0 is how many, 1 to 10. The parents must be one species, though large and small dogs mix. The
-// babies' neighbor ids go into the stack object's array 0, then it waits a tick (the game's build
-// time is not known yet) and is true. Message 0xAD90F890, posted unless byte 15 bit 0, is not sent yet.
+// babies' neighbor ids go into the stack object's array 0, then it waits a tick and is true. The game shows
+// a waiting window meanwhile, unless byte 15 bit 0 is set. Here they are ready at once, so there is none.
 std::optional<bool> Execution::makeChildren(const bhav::Instruction& in, Frame& f, SimObject& holder,
                                             std::optional<std::uint32_t> templateGuid) {
     constexpr std::int16_t kMaxChildren = 10;
@@ -1253,7 +1286,7 @@ void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_
     if (catalog == nullptr) {
         return;
     }
-    const std::optional<Genome> a = parentGenes(parentA), b = parentGenes(parentB);
+    const std::optional<Genome> a = genesOf(parentA), b = genesOf(parentB);
     SimRandom& random = world().geneticsRandom();
     const bool pet = species != 1;
     // The baby keeps these when a parent has no genes.
@@ -1294,7 +1327,7 @@ void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_
     }
     made.personData[kZodiac] = zodiacSign(personality);
     made.personData[kGuidLow] = static_cast<std::int16_t>(made.guid);
-    // A baby, toddler or child has 0x40. What an older Sim gets by its sign is not known yet.
+    // A baby has the Grow Up aspiration.
     made.personData[kAgeValue] = kYoungAgeValue;
     if (!pet) {
         // The eyebrows are drawn after the genes, from the catalog when the look is made. The game
@@ -1438,7 +1471,7 @@ std::string Execution::typeSurname(const ObjectType* type) {
 }
 
 // Its saved DNA, else made from its age data and kept. A pet's then hold no coat.
-std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
+std::optional<Genome> Execution::genesOf(std::int16_t neighbor) {
     const SavedNeighbor* saved = world().neighbor(neighbor);
     if (saved == nullptr) {
         return std::nullopt;
@@ -1457,15 +1490,14 @@ std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
     };
     const bool female = world().neighborPersonValue(neighbor, kGenderPersonData) == 1;
     Genome genes = genomeFromColours(colour("skincolor"), colour("haircolor"), colour("eyecolor"), female, world().geneticsRandom());
-    world().keepParentGenes(neighbor, genes);
+    world().keepMadeGenes(neighbor, genes);
     return genes;
 }
 
 // The definition the game gives a new character: its template's, now a person (type 2), under a
 // new GUID that also fills fields 0x1D and 0x1E, with the template's GUID in fields 0x46 and 0x47.
 // A new GUID is `top` (0-7) in its top three bits over a 29-bit count. Returns that GUID.
-// Field 0x2C also changes in the game (to a value the same for all of one game's new Sims), what
-// it holds is not known yet and it keeps the template's.
+// The game also changes field 0x2C, so that the Sim takes its template's slots. Here every Sim does on load.
 std::uint32_t Execution::madeCharacterType(const ObjectType& from, std::uint32_t top) {
     constexpr std::size_t kGuidCopy1 = 0x1D, kGuidCopy2 = 0x1E, kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
     std::uint32_t guid = 0;
@@ -1579,7 +1611,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t flags = o[0];
     const std::int16_t simId = read(o[9], static_cast<std::uint16_t>(o[10] | o[11] << 8), f);
-    SimObject* sim = world().find(simId);
+    SimObject* sim = world().findIncludingRemoved(simId);
     if (sim == nullptr) {
         throw Stop{Outcome::Error, "invalid object id", std::to_string(simId)};
     }
@@ -1588,7 +1620,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
     }
     SimObject::OutfitChange change;
     if (flags & kFromStackObject) {
-        if (const SimObject* stack = world().find(stackObject())) {
+        if (const SimObject* stack = world().findIncludingRemoved(stackObject())) {
             change.sourceGuid = stack->definition.guid();
         }
     } else if (flags & kGuidInOperands) {
@@ -1651,7 +1683,6 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
 // 0x3A gets the stage's years and 0x77-0x78 (outfit source GUID) is cleared. What my slots hold goes
 // back into the same slots on the new body, built from the new age's data: each leaves its slot and
 // is put back as the game's object moves do (see leaveSpot and putIntoSlot).
-// Not done yet: the new walk and run sets (PR-62).
 bool Execution::age(const bhav::Instruction& in) {
     constexpr std::size_t kOutfitSourceLow = 0x77, kOutfitSourceHigh = 0x78;
     if (!me().isPerson()) {
@@ -1711,12 +1742,12 @@ bool Execution::age(const bhav::Instruction& in) {
 
 // Operands: bytes 4-5 whose (0 mine, 1 the stack object's), bytes 6-7 search type (0-2, which all
 // sort the same motives). Temps 0-4 get the five lowest motives, lowest first. Motives less than
-// 0.01 apart count as equal and keep their order.
+// 0.01 apart count as equal, and the game's sort doesn't keep those in order.
 bool Execution::findWorstMotives(const bhav::Instruction& in) {
     const auto& o = in.operands;
     const auto whose = static_cast<std::uint16_t>(o[4] | o[5] << 8);
     const auto type = static_cast<std::uint16_t>(o[6] | o[7] << 8);
-    SimObject* sim = whose == 1 ? world().find(stackObject()) : whose == 2 ? nullptr : &me();
+    SimObject* sim = whose == 1 ? world().findIncludingRemoved(stackObject()) : whose == 2 ? nullptr : &me();
     if (sim == nullptr || !sim->isPerson()) {
         throw Stop{Outcome::Error, "Find 5 Worst Motives needs a person", std::to_string(whose)};
     }
@@ -1724,11 +1755,10 @@ bool Execution::findWorstMotives(const bhav::Instruction& in) {
         throw Stop{Outcome::Error, "search type is invalid", std::to_string(type)};
     }
     std::array<std::uint8_t, kWorstMotiveCandidates.size()> order = kWorstMotiveCandidates;
-    for (std::size_t i = 1; i < order.size(); ++i) {
-        for (std::size_t j = i; j > 0 && motive(*sim, order[j]) - motive(*sim, order[j - 1]) < -0.01f; --j) {
-            std::swap(order[j], order[j - 1]);
-        }
-    }
+    gameQsort(order.begin(), order.end(), [&](std::uint8_t a, std::uint8_t b) {
+        const double difference = static_cast<double>(motive(*sim, a)) - static_cast<double>(motive(*sim, b));
+        return difference < -0.01 ? -1 : difference > 0.01 ? 1 : 0;
+    });
     for (std::size_t i = 0; i < kWorstMotiveCount; ++i) {
         thread_.temps[i] = order[i];
     }

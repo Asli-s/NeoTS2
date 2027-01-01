@@ -1912,6 +1912,25 @@ void specialOutfitCollectionsFitTheSim() {
     CHECK(specialOutfitParts(bins, catalog, clothing, sim).empty());
 }
 
+void vampirePartsFitTheSim() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27;
+    const std::string family(kVampireFamily);
+    const auto part = [&](std::uint32_t id, const char* age, const char* parts, const char* category, const std::string& of) {
+        return catalogPart({kGzps, 1, id, 0}, {{"age", age}, {"gender", "3"}, {"parts", parts}, {"category", category}, {"family", of}});
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {part(1, "8", "1", "2304", family), part(2, "8", "8", "2048", family), part(3, "8", "8", "2048", family),
+                     part(4, "4", "8", "2048", family), part(5, "8", "8", "2048", "13ae91e7")};
+    SpecialOutfitSim sim;
+    sim.age = 8;
+    sim.gender = 1;
+    const auto found = creatureParts(catalog, kVampireFamily, sim);
+    CHECK(found.size() == 2 && found[0]->key.instance == 2 && found[1]->key.instance == 1);
+    sim.age = 16;
+    CHECK(creatureParts(catalog, kVampireFamily, sim).empty());
+}
+
 // An adult man's bare lower half goes with his top's fitness, which the game's own catalog gets wrong
 // for the heavy ones.
 void bareBottomsFollowTheFitness() {
@@ -5091,6 +5110,7 @@ std::vector<Test> assetTests() {
         {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
         {"Bare bottoms follow the fitness", bareBottomsFollowTheFitness},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
+        {"a vampire gets the body and scalp of its age", vampirePartsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
         {"babies grow hair", babiesGrowHair},
         {"puppies grow up", puppiesGrowUp},

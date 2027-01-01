@@ -27,9 +27,11 @@ std::vector<std::string> slotJointNames(std::string_view entry);
 // slot names no bone.
 std::uint32_t slotAnchorName(CodeSource& code, const ObjectType& type, std::int16_t slot);
 
-// A joint of `object`'s model. A part of a multi-tile object other than its lead has no model of its
-// own, and the game then puts every joint at the part's own place, unturned.
+// A joint of `object`'s model, seen from the object. The parts of a multi-tile object use their lead's model.
 std::optional<ModelBone> modelJoint(const World& world, const SimObject& object, const std::string& name);
+
+// As modelJoint. For a joint the model lacks the game uses the middle of the object (the lead's for a part).
+std::optional<ModelBone> jointOrMiddle(const World& world, const SimObject& object, const std::string& name);
 
 // A bone slot's joints on `owner`'s model (named in STR# 0x90 of `group`), none for other slots.
 std::vector<std::optional<ModelBone>> slotJoints(const World& world, CodeSource& code, const SimObject& owner, const slot::Entry& entry,

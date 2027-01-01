@@ -185,6 +185,7 @@ struct ModelBone {
     float y = 0;
     float yaw = 0;
     float z = 0;
+    bool missing = false;  // stands in for a joint the model lacks (see jointOrMiddle)
 };
 
 struct Tile {
@@ -519,6 +520,7 @@ struct SimObject {
     struct LookToggle {
         std::uint32_t collection = 0;
         bool on = false;
+        bool vampire = false;  // a vampire's body and scalp (Generic Sims Call 0x45) in place of a collection
     };
     std::vector<LookToggle> lookToggles;
     // Clothes bought in a shop since the scene last dressed the Sim, oldest first, for the outfit of
@@ -1382,8 +1384,8 @@ public:
     // Puts a pet's new look in its genes, all of the kinds `genes` holds, and has its saved DNA written again.
     void changePetGenes(std::int16_t id, const Genome& genes);
     const std::set<std::int16_t>& changedGenes() const { return changedGenes_; }
-    void keepParentGenes(std::int16_t id, Genome genes);
-    const std::set<std::int16_t>& parentsGivenGenes() const { return parentsGivenGenes_; }
+    void keepMadeGenes(std::int16_t id, Genome genes);
+    const std::set<std::int16_t>& givenGenes() const { return givenGenes_; }
     // The game's eleven "neighbor data" values of a neighbor (0 for an unknown neighbor): 0 the
     // neighbor's Sim on this lot, 1 whether it belongs to the lot's family, 2 age, 3 and 4 always 0,
     // 5 its mutual friends, 6-10 from its family (see neighborData in world.cpp).
@@ -3842,7 +3844,7 @@ private:
     bool asksBreed_ = false;
     DialogQueue<PetLookRequest, bool> petLooks_;
     std::set<std::int16_t> changedGenes_;  // neighbors whose saved DNA no longer holds their genes
-    std::set<std::int16_t> parentsGivenGenes_;
+    std::set<std::int16_t> givenGenes_;
     bool asksPetLook_ = false;
     DialogQueue<CustomClothingRequest, std::optional<scenegraph::Link>> customClothing_;
     bool asksCustomClothing_ = false;

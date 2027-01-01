@@ -900,7 +900,10 @@ void findWorstMotivesWritesTheFiveLowest() {
     sim.motives[6] = 10.0f;
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
     const auto& temps = sim.thread.temps;
-    CHECK(temps[0] == 0x0E && temps[1] == 7 && temps[2] == 9 && temps[3] == 6 && temps[4] == 5);
+    CHECK(temps[0] == 0x0E && temps[1] == 7 && temps[2] == 9 && temps[3] == 6 && temps[4] == 0x0D);
+    sim.motives.fill(50.0f);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(temps[0] == 6 && temps[1] == 7 && temps[2] == 8 && temps[3] == 9 && temps[4] == 0x0D);
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
 }
 

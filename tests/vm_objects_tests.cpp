@@ -5013,6 +5013,31 @@ Instruction changeLight(std::uint8_t flags, std::int16_t object, std::uint8_t pe
     return in;
 }
 
+void primitivesStillFindAnObjectDeletedThisTick() {
+    const auto outcomeOf = [](std::uint16_t opcode, std::initializer_list<std::pair<int, int>> operands) {
+        Instruction in = primitiveCall(opcode, T, F);
+        for (const auto& [at, value] : operands) {
+            in.operands[static_cast<std::size_t>(at)] = static_cast<std::uint8_t>(value);
+        }
+        MemoryCodeSource code;
+        code.add(kObjectGroup, 0x1000, bhav({in}));
+        SmallWorld w;
+        w.controller->thread.stackObjectId = 3;
+        Vm vm(code, {}, &w.world);
+        w.world.remove(*w.world.find(3));
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    constexpr std::uint16_t kGetDistanceTo = 0x000B, kGetDirectionTo = 0x000C, kTestObjectType = 0x0020, kNotifyOutOfIdle = 0x0031,
+                            kSnapInto = 0x0071;
+    constexpr auto kGuidByte = [](int at) { return static_cast<int>(kChairGuid >> (8 * at) & 0xFF); };
+    CHECK(outcomeOf(kGetDistanceTo, {{2, 1}, {3, owner::kLiteral}, {4, 2}}) == Outcome::True);
+    CHECK(outcomeOf(kGetDirectionTo, {{2, owner::kTemp}, {4, 1}, {5, owner::kLiteral}, {6, 2}}) == Outcome::True);
+    CHECK(outcomeOf(kTestObjectType, {{0, kGuidByte(0)}, {1, kGuidByte(1)}, {2, kGuidByte(2)}, {3, kGuidByte(3)}, {4, 3}, {6, owner::kLiteral}}) ==
+          Outcome::True);
+    CHECK(outcomeOf(kNotifyOutOfIdle, {}) == Outcome::True);
+    CHECK(outcomeOf(kSnapInto, {{0, owner::kLiteral}, {1, 3}, {3, owner::kLiteral}, {4, 2}}) == Outcome::Error);
+}
+
 void changeLightSetsLightStrength() {
     auto run = [](const Instruction& in, std::int16_t temp0, Outcome& outcome) {
         MemoryCodeSource code;
@@ -10519,6 +10544,7 @@ std::vector<Test> vmObjectTests() {
         {"a made pet leaves the Sim's traits alone", madePetLeavesTheSimsTraitsAlone},
         {"a made Sim is checked in the game's order", madeSimIsCheckedInTheGamesOrder},
         {"a saved Idle for Input runs again after its interaction", savedIdleForInputRunsAgainAfterItsInteraction},
+        {"primitives still find an object deleted this tick", primitivesStillFindAnObjectDeletedThisTick},
         {"removing me ends the run unless return immediately", removingMeEndsTheRunUnlessReturnImmediately},
         {"A SimObject keeps what only Sims use on the heap", aSimObjectKeepsWhatOnlySimsUseOnTheHeap},
         {"Test Object Type compares GUIDs", testObjectTypeComparesGuids},

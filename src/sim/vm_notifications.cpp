@@ -249,7 +249,7 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         if (!n) {
             return std::nullopt;
         }
-        picture = {stack, 0, true};
+        picture = {stack, 0};
         return token == "$Neighbor" ? (*n)[0] : fullName(*n);
     }
     if (token == "$FullNameLocal") {
@@ -268,9 +268,7 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         if (stackObj == nullptr) {
             return std::nullopt;
         }
-        const bool named = picture.named;
         picture = pictureOf(*stackObj);
-        picture.named = named;
         return objectName(*stackObj);
     }
     if (token == "$Local") {

@@ -113,7 +113,7 @@ bool Execution::manageInventory(const bhav::Instruction& in, Frame& f) {
     const bool needsGuid = counted ? (op == 0 || op == 2 || op == 4 || op == 6 || op == 7)
                                    : (op == 0 || op == 2 || op == 3);
     if (guid == 0 && needsGuid) {
-        const SimObject* stackObject = world().find(this->stackObject());
+        const SimObject* stackObject = world().findIncludingRemoved(this->stackObject());
         if (stackObject == nullptr) {
             throw Stop{Outcome::Error, "stack object not found for inventory", std::to_string(this->stackObject())};
         }

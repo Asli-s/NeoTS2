@@ -7,13 +7,12 @@ namespace ts2::sim::vm_detail {
 
 // In a candidate's check tree the text becomes a line of its own, with the stack object as its
 // param 0, temp 0 as param 1, temp 4 as param 2 (flag 0x400) and temp 5 as param 3 (flag 0x800).
-// Param 1 stays 0 for a text that names a neighbor ($Neighbor or $FullName).
 // Flags 0x100 and 0x200 show it disabled.
-void Execution::offerAction(const std::string& name, std::uint16_t flags, const Frame& f, bool namesNeighbor) {
+void Execution::offerAction(const std::string& name, std::uint16_t flags, const Frame& f) {
     OfferedAction line;
     line.name = name;
     line.params[0] = f.stackObjectId;
-    line.params[1] = namesNeighbor ? std::int16_t{0} : thread_.temps[0];
+    line.params[1] = thread_.temps[0];
     line.params[2] = (flags & 0x400) ? thread_.temps[4] : std::int16_t{0};
     line.params[3] = (flags & 0x800) ? thread_.temps[5] : std::int16_t{0};
     line.disabled = (flags & 0x100)   ? OfferedAction::Disabled::Propagating
@@ -75,10 +74,10 @@ bool Execution::actionString(const bhav::Instruction& in, Frame& f) {
         for (const auto group : groups) {
             const auto found = index > 0 ? code_.string(group, kActionStringTable, index - 1u) : std::nullopt;
             if (found && !found->empty()) {
-                TokenPicture named;
-                const std::string text = expandTokens(*found, f, named);
+                TokenPicture unused;
+                const std::string text = expandTokens(*found, f, unused);
                 if (offered != nullptr) {
-                    offerAction(text, flags, f, named.named);
+                    offerAction(text, flags, f);
                 } else if (self.isPerson() && (flags & 0x1000) && self.runningSub) {
                     self.runningSub->name = text;
                 } else if (self.isPerson() && self.running) {
@@ -103,7 +102,7 @@ bool Execution::actionString(const bhav::Instruction& in, Frame& f) {
         return true;
     }
     const std::int16_t id = read(o[11], static_cast<std::uint16_t>(o[12] | o[13] << 8), f);
-    if (world().find(id) == nullptr) {
+    if (world().findIncludingRemoved(id) == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(id)};
     }
     setActionIcon(self, flags, id, 0, iconIndex);
@@ -139,7 +138,7 @@ void Execution::setActionIcon(SimObject& self, std::uint16_t flags, std::int16_t
 // (picture 0) of a Sim's running sub-interaction, else of its running interaction.
 std::optional<Execution::NamedCall> Execution::functionalTree(const bhav::Instruction& in, const Frame& f) {
     const auto& o = in.operands;
-    SimObject& object = stack();
+    SimObject& object = stackData();
     const auto entry = objectFunctionEntry(static_cast<std::uint16_t>(o[0] | o[1] << 8));
     const ObjectType* type = code_.objectType(object.definition.guid());
     const auto* functions = type ? code_.objectFunctions(*type) : nullptr;
@@ -260,7 +259,7 @@ bool Execution::findBestObject(const bhav::Instruction& in, Frame& f) {
     SimObject* origin = &me();
     if (o[2] & 0x08) {
         const std::int16_t id = read(o[3], static_cast<std::uint16_t>(o[4] | o[5] << 8), f);
-        origin = world().find(id);
+        origin = world().findIncludingRemoved(id);
         if (origin == nullptr) {
             throw Stop{Outcome::Error, "could not find object reference", std::to_string(id)};
         }
@@ -861,8 +860,9 @@ static bool sendsToNextArtPiece(const Frame& f) {
 //                in owner byte 8, data bytes 9-10. Bit 5: the line's check tree must agree now too,
 //                else it is only asked as the interaction starts. Bit 7: its link number goes to owner byte 11,
 //                data bytes 12-13 (see linked_interactions.hpp)
-//   byte 14      bit 0: my parameters are its arguments. Bit 1: object, number, arguments and queue
-//                icon from autonomy's choice (person data 0x35, object data 0x14). Bit 2: the queue icon is the type
+//   byte 14      bit 0: my parameters are its arguments. Bit 1: object and number from the choice
+//                autonomy made for that Sim (its person data 0x35 and object data 0x14), arguments and
+//                queue icon from my own. Bit 2: the queue icon is the type
 //                with GUID temp 5 << 16 | temp 4. Bit 3: the icon's index is temp 6, not byte 15.
 //                Bit 4: while it is the interrupted one, no continuation starts (holdsContinuations)
 // On failure my object data 0x34 says why: 1 no priority, 2 the test tree said no, 3 queue full,
@@ -871,14 +871,14 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& self = me();
     self.data[kPrimitiveResultField] = 0;
-    SimObject& sim = stack();
+    SimObject& sim = stackData();
     if (!sim.isPerson()) {
         throw Stop{Outcome::Error, "object referred to must be a person", std::to_string(sim.id)};
     }
     const bool fromAutonomy = (o[14] & 0x02) != 0;
     std::int16_t objectId = 0;
     if (fromAutonomy) {
-        objectId = personData(self, kBestActionObjectPersonData);
+        objectId = personData(sim, kBestActionObjectPersonData);
     } else if (o[3] & 0x02) {
         if (o[1] >= f.locals.size()) {
             throw Stop{Outcome::Error, "local out of range", std::to_string(o[1])};
@@ -887,12 +887,12 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     } else {
         objectId = slotAt(f.params, o[1], "param");
     }
-    const SimObject* object = world().find(objectId);
+    const SimObject* object = world().findIncludingRemoved(objectId);
     if (object == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(objectId)};
     }
     const std::int16_t index = (o[3] & 0x10) ? read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f)
-                               : fromAutonomy ? self.data[kTreeTableEntryField]
+                               : fromAutonomy ? sim.data[kTreeTableEntryField]
                                               : static_cast<std::int16_t>(o[0]);
     const auto table = interactionsOf(code_, *object).table;
     const ttab::Interaction* found = table != nullptr && index >= 0 ? ttab::find(*table, static_cast<std::uint32_t>(index)) : nullptr;
@@ -984,7 +984,7 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         return false;
     }
     // Autonomy's choice keeps the params and queue icon it was offered with.
-    if (fromAutonomy) {
+    if (fromAutonomy && self.isPerson()) {
         queued.args = self.foundParams;
         queued.partner = self.foundIcon.object;
         queued.noIconObject = false;

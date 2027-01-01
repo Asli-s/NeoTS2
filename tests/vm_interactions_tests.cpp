@@ -66,6 +66,16 @@ void setSkinQueuesTheSkinForTheScene() {
     CHECK((sim.skinChanges == std::vector<std::string>{"00000004-0000-0000-0000-000000000000", "00000002-0000-0000-0000-000000000000",
                                                        "6baf064a-85ad-4e37-8d81-a987e9f8da46"}));
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);
+
+    hood->neighbors[3].genes.clear();
+    sim.skinChanges.clear();
+    temps[0] = 0;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && w.world.givenGenes().empty());
+    constexpr std::uint32_t kOwnGroup = 0x7F5A5A5A;
+    code.addObjectType(kOwnGroup, typed(0x51515151, ts2::sim::kPersonType));
+    code.addAgeData(kOwnGroup, {{"skincolor", "00000003-0000-0000-0000-000000000000"}});
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && w.world.givenGenes().contains(3));
+    CHECK((sim.skinChanges == std::vector<std::string>{"00000003-0000-0000-0000-000000000000"}));
 }
 
 // Generic call 0x02 makes the stack object my running interaction's queue icon, and changes nothing
@@ -111,6 +121,62 @@ void specialOutfitLookIsQueuedForTheScene() {
     CHECK(sim.lookToggles.size() == 2 && sim.lookToggles[0].collection == 0xD24296BA && sim.lookToggles[0].on && !sim.lookToggles[1].on);
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
     CHECK(w.controller->lookToggles.empty());
+}
+
+void menuLinesNamingANeighborKeepTemp0() {
+    MemoryCodeSource code;
+    auto stoolType = typed(kFridgeGuid);
+    stoolType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].action = 0x1000;
+    table.interactions[0].test = 0x1010;
+    table.interactions[0].flags = 0x40;
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.addInteractionStrings(kObjectGroup, 0x80, {"Change"});
+    code.addStrings(kObjectGroup, 0x12E, {"$fullname/Leo"});
+    Instruction offer = call(0x0032, T, E);
+    offer.operands[14] = 1;
+    code.add(kObjectGroup, 0x1010, bhav({expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 9, 1, E),
+                                         expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 55, 2, E), offer}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& stool = world.create(kObjectGroup, stoolType);
+    sim.personData[0x3A] = 30;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {9};
+    hood->neighbors[9].personData.assign(0xE7, 0);
+    world.setNeighborhood(hood);
+    world.setNeighborFirstName(9, "Mary");
+    world.setNeighborSurname(9, "Sue");
+    Vm vm(code, {}, &world);
+    const auto menu = ts2::sim::pieMenu(vm, code, sim, stool);
+    CHECK(menu.choices.size() == 1 && menu.choices[0].name == "Mary Sue/Leo");
+    CHECK(menu.choices.size() == 1 && menu.choices[0].params[0] == 9 && menu.choices[0].params[1] == 55);
+}
+
+void vampireCallSetsTheBitAndTheLook() {
+    MemoryCodeSource code;
+    Instruction toggle = call(0x0001, T, F);
+    toggle.operands[0] = 0x45;
+    code.add(kObjectGroup, 0x1000, bhav({toggle}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    sim.personData[0x54] = 1;
+    sim.thread.temps[0] = 1;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.personData[0x54] == 1 && sim.lookToggles.empty());
+    w.world.setHasCharacterFile([](std::int16_t) { return true; });
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(sim.personData[0x54] == 5 && sim.lookToggles.size() == 1 && sim.lookToggles[0].vampire && sim.lookToggles[0].on);
+    CHECK(sim.faceOverrides.size() == 2 && sim.faceOverrides[0].on);
+    sim.thread.temps[0] = 0;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.personData[0x54] == 1);
+    CHECK(sim.lookToggles.size() == 2 && !sim.lookToggles[1].on && sim.faceOverrides.size() == 4 && !sim.faceOverrides[3].on);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
 }
 
 // Generic call 0x48 only floats a transaction's money over an object for the interface: true, for a
@@ -889,6 +955,10 @@ void findBestInteractionPicksTheHappiestNearLine() {
         expr(owner::kTemp, 2, op::kAssign, owner::kMyPersonData, 0x15, T, F),
     }));
     code.add(kObjectGroup, 0x1101, bhav({primitiveCall(0x001E, T, F)}));
+    Instruction pushChoice = primitiveCall(0x000D, T, F);
+    pushChoice.operands[2] = 1;
+    pushChoice.operands[14] = 2;
+    code.add(kObjectGroup, 0x1102, bhav({pushChoice}));
 
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -947,6 +1017,12 @@ void findBestInteractionPicksTheHappiestNearLine() {
     vm.globals[ts2::sim::global::kFreeWill] = 1;
     world.countTick();
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True);
+    CHECK(sim.personData[0x35] == near.id);
+    auto& pusher = world.create(kObjectGroup, typed(0x52525252));
+    pusher.thread.stackObjectId = sim.id;
+    CHECK(vm.run(pusher, 0x1102).outcome == Outcome::True);
+    CHECK(sim.queue.size() == 1 && sim.queue.front().object == near.id && sim.queue.front().index == 5);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::False && sim.personData[0x35] == -1);
 }
 
 // A pet searches with its own kind: lines with its kind's flag, its own advertisements and its
@@ -3414,7 +3490,9 @@ void aTreeRunAtOnceThatFailsLeavesItsObjectInError() {
     CHECK(chair.failedRun.has_value() && chair.data[0x21] == 1);
     CHECK(vm.runEvent(chair, kObjectGroup, 0x1000, 0, {}).outcome == Outcome::False && chair.data[0x21] == 1);
     chair.failedRun.reset();
-    CHECK(vm.runEvent(chair, kObjectGroup, 0x1FFF, 0, {}).outcome == Outcome::MissingCode && chair.failedRun.has_value());
+    CHECK(vm.runEvent(chair, kObjectGroup, 0x1FFF, 0, {}).outcome == Outcome::False && !chair.failedRun);
+    code.add(kObjectGroup, 0x1002, bhav({primitiveCall(0x1FFF, T, F)}));
+    CHECK(vm.runEvent(chair, kObjectGroup, 0x1002, 0, {}).outcome == Outcome::MissingCode && chair.failedRun.has_value());
     chair.failedRun.reset();
     const std::int16_t ticks[] = {5};
     CHECK(vm.runOnce(chair, kObjectGroup, 0x1001, ticks).outcome == Outcome::Sleeping && chair.failedRun.has_value());
@@ -5947,6 +6025,8 @@ std::vector<Test> vmInteractionTests() {
         {"Set Skin queues the skin for the scene", setSkinQueuesTheSkinForTheScene},
         {"set icon call gives the running interaction the stack object", setIconCallGivesTheRunningInteractionTheStackObject},
         {"special outfit look is queued for the scene", specialOutfitLookIsQueuedForTheScene},
+        {"menu lines naming a neighbor keep temp 0", menuLinesNamingANeighborKeepTemp0},
+        {"generic call 0x45 makes a Sim a vampire and back", vampireCallSetsTheBitAndTheLook},
         {"want slot calls change the lists", wantSlotCallsChangeTheLists},
         {"zoning type reads the placed lot's type", zoningTypeReadsThePlacedLotsType},
         {"exit lot asks to leave", exitLotAsksToLeave},

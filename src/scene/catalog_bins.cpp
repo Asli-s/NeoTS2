@@ -475,4 +475,21 @@ std::vector<const CatalogPart*> specialOutfitParts(const CatalogBins& bins, cons
     return out;
 }
 
+std::vector<const CatalogPart*> creatureParts(const OutfitCatalog& catalog, std::string_view family, const SpecialOutfitSim& sim) {
+    constexpr std::uint32_t kScalp = 1, kBody = 8, kSkinCategory = 0x800;
+    const std::string wanted = catalogGuid(std::string(family));
+    std::vector<const CatalogPart*> out;
+    for (const std::uint32_t kind : {kBody, kScalp}) {
+        const auto it = std::find_if(catalog.parts.begin(), catalog.parts.end(), [&](const CatalogPart& p) {
+            return (sim.age & p.age) != 0 && (sim.gender & p.gender) != 0 && (sim.species & p.species) != 0 &&
+                   (p.parts == 0 || (p.parts & kind) != 0) && (p.category == 0 || (p.category & kSkinCategory) != 0) &&
+                   catalogGuid(p.family) == wanted;
+        });
+        if (it != catalog.parts.end()) {
+            out.push_back(&*it);
+        }
+    }
+    return out;
+}
+
 } // namespace ts2::scene

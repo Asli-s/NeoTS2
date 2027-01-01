@@ -5144,7 +5144,7 @@ void aChangedPetsDnaIsSaved() {
     hood->neighborIds.insert(10);
     hood->neighbors[10].guid = 10;
     world.setNeighborhood(hood);
-    world.keepParentGenes(10, s::genomeFromColours({}, {}, {}, true, random));
+    world.keepMadeGenes(10, s::genomeFromColours({}, {}, {}, true, random));
     world.changePetGenes(10, changed);
     CHECK(s::hoodsave::addNewDna(package, world, {10}) == 0);
     CHECK(s::hoodsave::addNewDna(package, world, {}) == 1);

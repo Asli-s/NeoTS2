@@ -68,7 +68,7 @@ Counts modelCounts(const effects::File& file, std::string_view name, int nesting
         return out;
     }
     const effects::VisualEffect* effect = file.find(name);
-    if (effect == nullptr || nesting >= kMostNesting) {
+    if (effect == nullptr) {
         return out;
     }
     for (const auto& c : effect->components) {
