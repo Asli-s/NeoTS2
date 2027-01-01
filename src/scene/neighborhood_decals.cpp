@@ -323,18 +323,20 @@ std::optional<std::size_t> EffectCubes::mark(Scene& scene, std::size_t decoratio
 }
 
 std::vector<std::size_t> EffectCubes::follow(Scene& scene) const {
-    std::vector<std::size_t> moved;
+    std::vector<std::size_t> changed;
     for (const Cube& cube : cubes) {
         if (std::max(cube.decoration, cube.instance) >= scene.instances.size()) {
             continue;
         }
-        const Transform& at = scene.instances[cube.decoration].transform;
-        if (scene.instances[cube.instance].transform.m != at.m) {
-            scene.instances[cube.instance].transform = at;
-            moved.push_back(cube.instance);
+        const Instance& decoration = scene.instances[cube.decoration];
+        Instance& marker = scene.instances[cube.instance];
+        if (marker.transform.m != decoration.transform.m || marker.shapeColor != decoration.shapeColor) {
+            marker.transform = decoration.transform;
+            marker.shapeColor = decoration.shapeColor;
+            changed.push_back(cube.instance);
         }
     }
-    return moved;
+    return changed;
 }
 
 void EffectCubes::show(std::vector<std::uint8_t>& shown) const {
@@ -343,6 +345,11 @@ void EffectCubes::show(std::vector<std::uint8_t>& shown) const {
             shown[cube.instance] = cube.used ? shown[cube.decoration] : 0;
         }
     }
+}
+
+std::optional<std::size_t> EffectCubes::decorationOf(std::size_t instance) const {
+    const auto cube = std::ranges::find_if(cubes, [&](const Cube& c) { return c.used && c.instance == instance; });
+    return cube != cubes.end() ? std::optional(cube->decoration) : std::nullopt;
 }
 
 DecorationPose DecorationPose::of(const Transform& place) {

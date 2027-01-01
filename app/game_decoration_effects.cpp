@@ -130,6 +130,10 @@ void Game::addPlayingDecoration(std::size_t instance, const std::string& model) 
 void Game::followEffectCubes() {
     for (const std::size_t cube : hood_.stats.effectCubes.follow(hood_.scene)) {
         renderer_.setPlace(cube, hood_.scene.instances[cube].transform);
+        renderer_.setShapeColor(cube, hood_.scene.instances[cube].shapeColor);
+        if (cube < decorating_.pickerInstances) {
+            decorating_.picker.update(hood_.scene, cube);
+        }
     }
     if (const bool open = hoodUi_.decorationsBinOpen(); open != effectCubesShown_) {
         effectCubesShown_ = open;

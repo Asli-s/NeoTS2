@@ -160,13 +160,17 @@ void effectCubesFollowTheirDecorations() {
     CHECK(cubes.follow(scene).empty());
     scene.instances[0].transform = Transform::at(4, 5, 6, 1);
     CHECK(cubes.follow(scene) == std::vector<std::size_t>{2} && scene.instances[2].transform.m == scene.instances[0].transform.m);
+    scene.instances[0].shapeColor = std::array<float, 4>{1, 0, 0, 1};
+    CHECK(cubes.follow(scene) == std::vector<std::size_t>{2} && scene.instances[2].shapeColor == scene.instances[0].shapeColor);
+    CHECK(cubes.follow(scene).empty());
     const auto shown = [&](std::uint8_t decoration) {
         std::vector<std::uint8_t> all{decoration, 1, 0};
         cubes.show(all);
         return all[2];
     };
     CHECK(shown(1) == 1 && shown(0) == 0);
-    CHECK(!cubes.mark(scene, 0, false) && shown(1) == 0);
+    CHECK(cubes.decorationOf(2) == std::optional<std::size_t>(0) && !cubes.decorationOf(0) && !cubes.decorationOf(7));
+    CHECK(!cubes.mark(scene, 0, false) && shown(1) == 0 && !cubes.decorationOf(2));
     CHECK(!cubes.mark(scene, 0, true) && shown(1) == 1 && scene.instances.size() == 3);
 }
 

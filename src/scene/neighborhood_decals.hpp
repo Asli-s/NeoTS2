@@ -37,8 +37,11 @@ struct EffectCubes {
     void setMesh(int mesh);
     // Returns the cube's instance when one was added to the scene.
     std::optional<std::size_t> mark(Scene& scene, std::size_t decoration, bool marked);
+    // Gives each cube its decoration's place and tint. Returns the instances that changed.
     std::vector<std::size_t> follow(Scene& scene) const;
     void show(std::vector<std::uint8_t>& shown) const;
+    // The decoration the cube `instance` marks.
+    std::optional<std::size_t> decorationOf(std::size_t instance) const;
 };
 
 // `turn` is in radians about z, counter-clockwise.

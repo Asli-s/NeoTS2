@@ -256,11 +256,18 @@ int Game::decorationUnderMouse(const std::array<float, 3>& ray) {
         tool.pickerInstances = scene.instances.size();
     }
     const auto camera = orbit_.camera();
+    const std::array<float, 3> eye{camera.eye[0], camera.eye[1], camera.eye[2]};
     const std::vector<std::uint8_t> shown = hoodShown();
-    // Only plants and decorations are picked up, not roads, bridges or the lots' objects.
-    const auto hit = tool.picker.pickAmong(scene, shown, {camera.eye[0], camera.eye[1], camera.eye[2]}, ray,
-                                           [](const ts2::scene::Instance& i) { return i.ground.has_value() && !i.hidden && !i.imposterLot; });
-    return hit ? static_cast<int>(hit->instance) : -1;
+    const auto& cubes = hood_.stats.effectCubes;
+    // Only plants and decorations are picked up, not roads, bridges or the lots' objects. An effect is
+    // picked up by its cube.
+    const auto hit = tool.picker.pickAmong(scene, shown, eye, ray, [&](const ts2::scene::Instance& i) {
+        return (i.ground.has_value() && !i.hidden && !i.imposterLot) || cubes.decorationOf(static_cast<std::size_t>(&i - scene.instances.data()));
+    });
+    if (hit && scene.terrain && ts2::scene::groundInFront(*scene.terrain, eye, ray, hit->distance, {})) {
+        return -1;
+    }
+    return hit ? static_cast<int>(cubes.decorationOf(hit->instance).value_or(hit->instance)) : -1;
 }
 
 // The record of a placed plant or decoration that `instance` draws, found by its place and bounds.
