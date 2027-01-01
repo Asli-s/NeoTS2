@@ -966,7 +966,7 @@ void Screen::remove(int window) {
     }
     std::vector<int>& siblings = w.parent >= 0 ? windows_[static_cast<std::size_t>(w.parent)].children : roots_;
     siblings.erase(std::remove(siblings.begin(), siblings.end(), window), siblings.end());
-    for (int* held : {&pressed_, &modal_, &hover_, &tipPopup_, &fadingTip_.window}) {
+    for (int* held : {&pressed_, &rightPressed_, &modal_, &hover_, &tipPopup_, &fadingTip_.window}) {
         if (*held == window) {
             *held = -1;
         }
@@ -2287,6 +2287,28 @@ std::optional<int> Screen::click(int x, int y, double seconds) {
     return pressed ? pressed : released;
 }
 
+std::optional<int> Screen::rightMouse(int x, int y, bool down) {
+    const int over = buttonAt(x, y).value_or(-1);
+    const int held = std::exchange(rightPressed_, -1);
+    if (!down) {
+        if (!sameButton(held, over)) {
+            return std::nullopt;
+        }
+        if (onRelease_) {
+            onRelease_(over);
+        }
+    } else {
+        if (over < 0 || pressed_ >= 0) {
+            return std::nullopt;
+        }
+        if (onPress_) {
+            onPress_(over);
+        }
+        rightPressed_ = over;
+    }
+    return windows_[static_cast<std::size_t>(over)].actsOnPress == down ? std::optional(over) : std::nullopt;
+}
+
 std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     if (fadingTip_.window >= 0 && fadingOpacity(seconds, fadingTip_.since, fadingTip_.from) == 0) {
         remove(fadingTip_.window);
@@ -2320,7 +2342,7 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     }
     if (down && pressed_ < 0) {
         pressed_ = over;
-        if (over >= 0 && onPress_) {
+        if (over >= 0 && !mouseDown_ && onPress_) {
             onPress_(over);
         }
         // Only a fresh press acts, not a mouse dragged onto the button.
@@ -2334,11 +2356,12 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
         actedOnPress_ = false;
     }
     mouseDown_ = down;
+    const int held = pressed_ >= 0 ? pressed_ : rightPressed_;
     for (int i = 0; i < static_cast<int>(windows_.size()); ++i) {
         Window& w = windows_[static_cast<std::size_t>(i)];
         if (w.kind == Kind::Button && w.state != ButtonState::Disabled) {
             const bool isOver = sameButton(i, over);
-            w.state = sameButton(i, pressed_) && isOver ? ButtonState::Pressed : isOver && pressed_ < 0 ? ButtonState::Hover : ButtonState::Normal;
+            w.state = sameButton(i, held) && isOver ? ButtonState::Pressed : isOver && held < 0 ? ButtonState::Hover : ButtonState::Normal;
         }
     }
     return clicked;
@@ -2753,7 +2776,7 @@ void Screen::quads(double seconds, std::vector<Quad>& out) const {
     // The frame draws a dark blue border and a see-through beige inside on all but its last 2 columns and
     // 3 rows, which hold a soft shadow.
     constexpr double kTipDelay = 0.4, kTipTimeout = 3;
-    if (hover_ < 0 || !shown(hover_) || pressed_ >= 0 || seconds - hoverSince_ < kTipDelay) {
+    if (hover_ < 0 || !shown(hover_) || pressed_ >= 0 || rightPressed_ >= 0 || seconds - hoverSince_ < kTipDelay) {
         return;
     }
     const Window& b = windows_[static_cast<std::size_t>(hover_)];

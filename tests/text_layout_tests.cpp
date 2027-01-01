@@ -621,6 +621,20 @@ void scriptButtonsFollowTheirPressRules() {
     CHECK(screen.mouse(110, 10, false) == std::optional<int>(quick));
     CHECK(screen.click(10, 10) == std::optional<int>(plain) && screen.click(110, 10) == std::optional<int>(quick));
 
+    released.clear();
+    std::vector<int> pressed;
+    screen.setPressHandler([&](int window) { pressed.push_back(window); });
+    CHECK(!screen.rightMouse(10, 10, true) && pressed == std::vector<int>({plain}));
+    CHECK(screen.rightMouse(12, 10, false) == std::optional<int>(plain) && released == std::vector<int>({plain}));
+    CHECK(!screen.rightMouse(10, 10, true) && !screen.rightMouse(80, 10, false) && !screen.rightMouse(10, 10, false));
+    CHECK(screen.rightMouse(110, 10, true) == std::optional<int>(quick));
+    CHECK(!screen.mouse(110, 10, false) && screen.held(quick) && !screen.rightMouse(110, 10, false));
+    CHECK(!screen.mouse(110, 10, false) && !screen.held(quick));
+    CHECK(!screen.mouse(10, 10, true) && !screen.rightMouse(10, 10, true) && screen.mouse(10, 10, false) == std::optional<int>(plain));
+    pressed.clear();
+    CHECK(!screen.mouse(80, 10, true) && !screen.mouse(10, 10, true) && pressed.empty());
+    (void)screen.mouse(80, 10, false);
+
     screen.setText(plain, "H");
     screen.setText(quick, "H");
     const auto captionAt = [&](int from) {

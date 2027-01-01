@@ -3635,6 +3635,7 @@ private:
     bool menuChoiceMade_ = false;  // the --choose menu choice is made
     bool lotHovered_ = false;
     std::uint8_t mouseHeld_ = 0;  // one bit for each MouseButton held
+    std::optional<int> rightClicked_;  // the button this event right-clicked
     std::uint64_t padTime_ = 0;  // when updateGamepad last ran
     std::array<float, 2> padPointerRest_{0, 0};  // the part of a pixel the pointer still has to move
     bool padClicking_ = false;  // the controller holds the left mouse button

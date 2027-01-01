@@ -1354,10 +1354,8 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         lotAction(e.button == pf::MouseButton::Left ? app::LotUi::Action::SelectSim : app::LotUi::Action::TrackSim);
         return;
     }
-    if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Right && lotLife_) {
-        if (const auto button = screen_.buttonAt(ix, iy)) {
-            lotAction(lotUi_.rightClicked(*button, *lotLife_, e.ctrl));
-        }
+    if (rightClicked_ && lotLife_) {
+        lotAction(lotUi_.rightClicked(*rightClicked_, *lotLife_, e.ctrl));
     }
     if (!screen_.over(ix, iy)) {
         app::orbitEvent(orbit_, e);
@@ -2121,6 +2119,12 @@ void Game::handleEvent(const pf::Event& e) {
     }
     if (blockedWhileLoading(e)) {
         return;
+    }
+    rightClicked_.reset();
+    const bool pressed = e.type == pf::Event::Type::MouseDown && !watchingCutscene();
+    if ((pressed || e.type == pf::Event::Type::MouseUp) && e.button == pf::MouseButton::Right) {
+        const auto [ux, uy] = scriptedMouse_ ? toUi(e.x, e.y) : mouseOnUi();
+        rightClicked_ = screen_.rightMouse(ux, uy, pressed);
     }
     if (createSim_) {
         orbit_.letGoOfKeys();

@@ -195,6 +195,8 @@ public:
     // The mouse moved or a button changed (at `seconds`, for tooltips). Returns the button clicked, if
     // any: the one let go of over, or the one just pressed when it acts on the press (triggerondown).
     std::optional<int> mouse(int x, int y, bool down, double seconds = 0);
+    // The right button went down or up. Returns the button right-clicked, if any. It makes the sounds of a left click.
+    std::optional<int> rightMouse(int x, int y, bool down);
     // Presses and lets go at (x, y), for clicks no mouse makes. Returns the button clicked, if any.
     std::optional<int> click(int x, int y, double seconds = 0);
     // Whether a button is held down with the mouse still over it.
@@ -502,7 +504,7 @@ private:
     std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key
     std::map<std::uint64_t, int> keyedImages_;  // the same with their magenta made transparent
-    int pressed_ = -1;
+    int pressed_ = -1, rightPressed_ = -1;
     bool mouseDown_ = false, actedOnPress_ = false;
     std::function<void(int window)> onPress_, onRelease_;
     int modal_ = -1;
