@@ -645,7 +645,8 @@ void Execution::noteOwnership(const SimObject& sim, const QueuedInteraction& sta
 // something pending it sets object data 8 bit 0x40 and starts the first waiting interaction, or is
 // true when none may start or waits, which tells a cancelled loop to finish. A started interaction's
 // action tree runs on my stack with its object as stack object, and the count becomes 0. Afterwards
-// the primitive runs again, so only a continuation pushed meanwhile starts at once.
+// the primitive runs again, so only a continuation pushed meanwhile starts at once. After a
+// sub-interaction it doesn't, and is true or false as that one's tree was.
 // An interaction is tested again as it leaves the queue (see passesLineTest). A gone object or a
 // failed test drops it, and a failed test also drops its linked interactions and runs Queue Skipped.
 // Then a sub-interaction is true, and an interaction waits a tick.

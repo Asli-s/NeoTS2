@@ -394,6 +394,7 @@ void clearInteractions(xobj::PersonState& state) {
     state.runs.clear();
     state.entries.clear();
     state.runningSub.reset();
+    state.subStartCount = 0;
     state.subQueue.clear();
     state.text.clear();
     state.pickedIconIndex = 0;
@@ -593,6 +594,13 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
                     runs.push_back({record.tail->stack[depth - 1].value2, static_cast<std::int16_t>(depth), false});
                 }
             }
+            const std::vector<Frame>& frames = object.thread.frames;
+            const auto sub = std::ranges::find_if(frames, [&](const Frame& f) {
+                return f.runsInteraction && object.runningSub && f.interactionId == object.runningSub->id;
+            });
+            const auto under = sub != frames.end() ? sub - frames.begin() : 0;
+            record.person->state.subStartCount = static_cast<std::uint16_t>(
+                std::ranges::count_if(runs, [&](const xobj::SavedRun& run) { return run.depth <= under; }));
         }
         record.person->motives = object.motives;
         record.person->motives2 = object.motivesAtDecay;

@@ -181,7 +181,7 @@ struct PersonState {
     std::vector<SavedInteraction> queue;
     std::vector<SavedRun> runs;
     std::vector<PersonValueEntry> entries;
-    // A count kept from the start of the running sub-queue interaction.
+    // How many runs there were when the running sub-interaction's own started.
     std::uint16_t subStartCount = 0;  // 0x9B
     std::uint16_t value1 = 0;        // 0x9E
     std::optional<SavedInteraction> runningSub;

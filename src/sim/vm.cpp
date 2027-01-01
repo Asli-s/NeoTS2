@@ -1155,7 +1155,7 @@ bool Vm::RunState::leaveTo(std::uint16_t target, bool emptyTree) {
             frames_.back().pc = target;
             return false;
         }
-        const bool returned = target == bhav::kTargetTrue || frames_.back().callerContinuesTrue;
+        const bool returned = target == bhav::kTargetTrue;
         const bool callerReruns = frames_.back().callerReruns;
         const bool callerIdlesAgain = frames_.back().callerIdlesAgain;
         if (frames_.back().inUseList && vm_.world_ != nullptr) {
@@ -1164,11 +1164,7 @@ bool Vm::RunState::leaveTo(std::uint16_t target, bool emptyTree) {
         if (frames_.back().runsInteraction && me_ != nullptr) {
             const std::uint32_t ended = frames_.back().interactionId;
             if (me_->runningSub && me_->runningSub->id == ended) {
-                // The running pair names the interaction again.
-                me_->runningSub.reset();
-                me_->personData[kSubQueueObjectPersonData] = 0;
-                me_->personData[kRunningIndexPersonData] = me_->personData[kCurrentIndexPersonData];
-                me_->personData[kRunningObjectPersonData] = me_->personData[kCurrentObjectPersonData];
+                endSubInteraction(*me_);
             } else {
                 noteCurrentInteraction(*me_, 0, 0);
                 if (me_->running && me_->running->id == ended) {
@@ -1189,7 +1185,7 @@ bool Vm::RunState::leaveTo(std::uint16_t target, bool emptyTree) {
         vm_.spares_.keep(std::move(frames_.back().locals));
         frames_.pop_back();
         noteFrameReturned();
-        thread_.lastResult = target == bhav::kTargetTrue;
+        thread_.lastResult = returned;
         if (frames_.empty()) {
             result_.outcome = returned ? Outcome::True : Outcome::False;
             return true;
@@ -1543,9 +1539,7 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
         frames_.back().inUseList = true;
         vm_.world_->countUse(frames_.back());
     }
-    if (idle.sub) {
-        frames_.back().callerContinuesTrue = true;
-    } else {
+    if (!idle.sub) {
         frames_[frames_.size() - 2].idleStarted = true;
         frames_.back().callerIdlesAgain = true;
     }

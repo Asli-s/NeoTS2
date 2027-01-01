@@ -111,9 +111,6 @@ struct Frame {
     // object while the Sim runs that interaction, the door, stair or other object a walk's tree is
     // about. Called trees keep their caller's.
     std::int16_t runningOnId = 0;
-    // The caller continues on its true branch when this frame returns, whatever it returns
-    // (an interaction started by Idle for Input).
-    bool callerContinuesTrue = false;
     // The caller's Idle for Input runs again when this frame returns (an interaction it started
     // from the queue).
     bool callerIdlesAgain = false;

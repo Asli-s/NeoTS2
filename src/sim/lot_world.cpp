@@ -94,6 +94,28 @@ void restoreRuns(const xobj::PersonState& saved, SimObject& object) {
     }
 }
 
+// Which frame runs the saved sub-interaction, none when it has returned.
+std::optional<std::size_t> savedSubFrame(const xobj::PersonState& saved, const std::vector<Frame>& frames) {
+    const auto startedAtOnce = [&](const xobj::SavedRun& run) {
+        if (run.depth < 2 || static_cast<std::size_t>(run.depth) > frames.size()) {
+            return false;
+        }
+        const Frame& below = frames[static_cast<std::size_t>(run.depth) - 2];
+        const auto& at = below.code->instructions[below.pc];
+        return at.opcode == vm_detail::kIdleForInputOpcode && (at.operands[4] & 0x01) != 0;
+    };
+    if (const std::size_t first = saved.subStartCount; first > 0 && first < saved.runs.size() && startedAtOnce(saved.runs[first])) {
+        return static_cast<std::size_t>(saved.runs[first].depth) - 1;
+    }
+    // BUGFIX: NeoTS2 up to 0.4.8 saved no count, so the last run on the sub-interaction's object is taken.
+    for (auto run = saved.runs.rbegin(); run != saved.runs.rend(); ++run) {
+        if (startedAtOnce(*run) && frames[static_cast<std::size_t>(run->depth) - 1].runningOnId == saved.runningSub->target) {
+            return static_cast<std::size_t>(run->depth) - 1;
+        }
+    }
+    return std::nullopt;
+}
+
 // An interaction a Sim was saved with, as the lot gives it back. The fields the save keeps that the
 // engine does not work from yet are left out, so a restored interaction shows and links as the game
 // had it. Nothing for a blank one, which stands for a Sim with nothing to do.
@@ -166,12 +188,19 @@ void restoreQueue(const xobj::PersonState& saved, SimObject& object, World& worl
         }
     }
     object.interrupted = take(saved.interrupted);
-    // A frame an Idle for Input started runs the interaction or sub-interaction, which ends when it
-    // returns, as one started after loading does.
-    for (Frame& f : object.thread.frames) {
+    // The interaction and the sub-interaction end when their frames return.
+    std::vector<Frame>& frames = object.thread.frames;
+    for (Frame& f : frames) {
         if (f.runsInteraction) {
-            const Boxed<QueuedInteraction>& runs = f.callerContinuesTrue ? object.runningSub : object.running;
-            f.interactionId = runs ? runs->id : 0;
+            f.interactionId = object.running ? object.running->id : 0;
+        }
+    }
+    if (object.runningSub && !frames.empty()) {
+        if (const auto at = savedSubFrame(saved, frames)) {
+            frames[*at].runsInteraction = true;
+            frames[*at].interactionId = object.runningSub->id;
+        } else {
+            vm_detail::endSubInteraction(object);
         }
     }
     // A social animation is named for the second object of the running sub-interaction, else of the
@@ -221,8 +250,8 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
         return std::nullopt;
     }
     std::vector<Frame> frames;
-    // The frame below is an Idle for Input that started this one: 1 from the queue, 2 an immediate one.
-    int startedBelow = 0;
+    // The frame below is an Idle for Input that started this one from the queue.
+    bool startedBelow = false;
     for (const auto& s : saved.state.tail->stack) {
         const auto* ownerEntry = lot.types.find(static_cast<std::uint16_t>(s.codeOwner));
         const auto* owner = ownerEntry ? code.objectType(ownerEntry->guid) : nullptr;
@@ -253,21 +282,10 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
         f.runningOnId = s.value2 != 0 ? s.value2 : static_cast<std::int16_t>(object.id);
         // The value after the locals is the frame's waiting flag: 1 when the primitive at its node
         // has pushed the frame above it and runs again once that returns. For Idle for Input that
-        // frame is the interaction it started. An immediate Idle for Input started a sub-interaction,
-        // after which it is true.
-        if (startedBelow == 1) {
-            f.callerIdlesAgain = true;
-        } else if (startedBelow == 2) {
-            f.callerContinuesTrue = true;
-        }
-        f.runsInteraction = startedBelow != 0;
-        f.inUseList = f.runsInteraction;
-        startedBelow = 0;
+        // frame is the interaction it started. One that starts a sub-interaction doesn't wait.
+        f.callerIdlesAgain = f.runsInteraction = f.inUseList = startedBelow;
         const auto& at = bhav->instructions[f.pc];
-        if (s.value3 == 1 && at.opcode == vm_detail::kIdleForInputOpcode) {
-            startedBelow = at.operands[4] & 0x01 ? 2 : 1;
-            f.idleStarted = startedBelow == 1;
-        }
+        startedBelow = f.idleStarted = s.value3 == 1 && at.opcode == vm_detail::kIdleForInputOpcode && (at.operands[4] & 0x01) == 0;
         f.code = std::move(bhav);
         frames.push_back(std::move(f));
     }

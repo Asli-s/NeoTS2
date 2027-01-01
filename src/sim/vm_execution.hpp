@@ -595,6 +595,14 @@ inline void noteCurrentInteraction(SimObject& sim, std::int16_t index, std::int1
     sim.personData[kRunningObjectPersonData] = object;
 }
 
+// The running pair names the interaction again.
+inline void endSubInteraction(SimObject& sim) {
+    sim.runningSub.reset();
+    sim.personData[kSubQueueObjectPersonData] = 0;
+    sim.personData[kRunningIndexPersonData] = sim.personData[kCurrentIndexPersonData];
+    sim.personData[kRunningObjectPersonData] = sim.personData[kCurrentObjectPersonData];
+}
+
 // While an interaction (not a sub-interaction) runs, my "Priority" and "Interaction Autonomous"
 // person data hold its priority and whether it is autonomous. Both are 0 once it is over.
 inline void notePriority(SimObject& sim, const QueuedInteraction* running) {

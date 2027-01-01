@@ -492,6 +492,73 @@ void savedRoutesComeBack() {
     CHECK(frames.size() == 2 && frames[0].resumedPause == (std::array<std::int16_t, 4>{5, 6, 7, -1}));
 }
 
+void aSavedSubInteractionEndsWhenItReturns() {
+    Instruction idle;
+    idle.opcode = 0x0011;
+    idle.trueTarget = T;
+    idle.falseTarget = F;
+    idle.operands[4] = 1;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
+    code.addObjectType(kLampGroup, typed(0x2000));
+    code.add(kObjectGroup, 0x1100, bhav({idle}));
+    code.add(kObjectGroup, 0x1101, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 1, F, F)}));
+    ts2::content::Lot lot;
+    std::uint16_t index = 0;
+    for (const std::uint32_t guid : {0x1000u, 0x2000u}) {
+        ts2::objt::Entry entry;
+        entry.guid = guid;
+        entry.index = ++index;
+        lot.types.entries.push_back(entry);
+        ts2::content::LotObject saved;
+        saved.id = index;
+        saved.type = entry;
+        saved.state.tail.emplace();
+        lot.objects.push_back(saved);
+    }
+    auto& sim = lot.objects[0].state;
+    auto& person = sim.person.emplace();
+    person.personData.assign(0x100, 0);
+    person.personData[0x15] = 7;
+    person.personData[0x50] = 9;
+    person.personData[0x67] = person.personData[0x9D] = 2;
+    auto& getIn = person.state.runningSub.emplace();
+    getIn.actor = 1;
+    getIn.target = 2;
+    getIn.tree = 0x1101;
+    getIn.id = 5;
+    person.state.runs = {{1, 1, false}, {2, 2, false}};
+    for (const std::int16_t tree : {std::int16_t{0x1100}, std::int16_t{0x1101}}) {
+        ts2::xobj::StackFrame frame;
+        frame.codeOwner = 1;
+        frame.treeId = tree;
+        frame.value2 = tree == 0x1101 ? 2 : 1;
+        sim.tail->stack.push_back(frame);
+    }
+    const auto over = [](const ts2::sim::SimObject& s) {
+        return !s.runningSub && s.personData[0x9D] == 0 && s.personData[0x66] == 7 && s.personData[0x67] == 9;
+    };
+    ts2::sim::TypeOwners owners;
+    owners.indexByGroup[kObjectGroup] = 1;
+    for (const std::uint16_t count : {std::uint16_t{1}, std::uint16_t{0}, std::uint16_t{2}}) {
+        person.state.subStartCount = count;
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lot, code, world);
+        auto& loaded = *world.find(1);
+        CHECK(loaded.runningSub && loaded.thread.frames.size() == 2 && loaded.thread.frames[1].inUseList);
+        const auto record = ts2::sim::objectRecord(sim, loaded, owners);
+        CHECK(record.person->state.runningSub && record.person->state.subStartCount == 1 && record.tail->stack.at(0).value3 == 0);
+        Vm vm(code, {}, &world);
+        CHECK(vm.resume(loaded).outcome == Outcome::False && over(loaded) && !ts2::sim::forgetObject(loaded, 2));
+        CHECK(ts2::sim::objectRecord(sim, loaded, owners).person->state.subStartCount == 0);
+    }
+    sim.tail->stack.pop_back();
+    person.state.runs.pop_back();
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    CHECK(over(*world.find(1)));
+}
+
 // A lot's saved walk sets come back onto the Sim and go into the next save the same.
 void savedWalkSetsComeBack() {
     MemoryCodeSource code;
@@ -10508,6 +10575,7 @@ std::vector<Test> vmObjectTests() {
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"a Sim reset takes its walk sets off", aSimResetTakesItsWalkSetsOff},
         {"saved routes come back", savedRoutesComeBack},
+        {"a saved sub-interaction ends when it returns", aSavedSubInteractionEndsWhenItReturns},
         {"saved walk sets come back", savedWalkSetsComeBack},
         {"the last clip comes back and is saved", theLastClipComesBackAndIsSaved},
         {"removed objects take what their slots hold", removedObjectsTakeWhatTheirSlotsHold},
