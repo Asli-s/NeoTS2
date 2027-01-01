@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
     for (auto& t : hoodObjectsTests()) tests.push_back(t);
     for (auto& t : deletePlaceTests()) tests.push_back(t);
     for (auto& t : effectMotionTests()) tests.push_back(t);
+    for (auto& t : effectsScriptTests()) tests.push_back(t);
     for (auto& t : effectWeatherTests()) tests.push_back(t);
     for (auto& t : neighborhoodWeatherTests()) tests.push_back(t);
 

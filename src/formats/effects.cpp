@@ -1,6 +1,7 @@
 #include "formats/effects.hpp"
 
 #include "formats/binary_reader.hpp"
+#include "formats/effects_names.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -115,14 +116,7 @@ std::vector<Wave> waves(Reader& r) {
     return out;
 }
 
-std::string lower(std::string_view s) {
-    std::string out(s);
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return out;
-}
-
-// A collider with a name the game doesn't know, such as "wallAndFloors", stops nothing and isn't kept.
-// Effects have a few at most, and every particle is tested against each.
+// A collider that stops nothing isn't kept. Effects have a few at most, and every particle is tested against each.
 std::vector<Collider> colliders(Reader& r) {
     constexpr std::size_t kMostColliders = 64;
     std::vector<Collider> out;
@@ -130,7 +124,7 @@ std::vector<Collider> colliders(Reader& r) {
     for (std::size_t i = 0; i < n; ++i) {
         const std::uint32_t flags = r.u32() & 3;
         const std::uint8_t v = (flags & 2) ? r.u8() : 0;
-        const std::string name = lower(r.string());
+        const auto kind = colliderNamed(r.string());
         Collider c;
         c.point = vec3(r);
         c.edgeA = vec3(r);
@@ -142,25 +136,17 @@ std::vector<Collider> colliders(Reader& r) {
         c.deathChance = r.f32();
         c.bounceEffect = r.string();
         c.deathEffect = r.string();
-        if (out.size() >= kMostColliders) {
+        if (!kind || out.size() >= kMostColliders) {
             continue;
         }
-        if (name == "plane") {
-            out.push_back(std::move(c));
-        } else if (name == "walls" || name == "floors" || name == "wallsandfloors") {
-            c.kind = name == "walls" ? Collider::Kind::Walls : name == "floors" ? Collider::Kind::Floors : Collider::Kind::WallsAndFloors;
+        c.kind = *kind;
+        if (c.kind != Collider::Kind::Plane) {
             // The files leave junk in the plane's values here.
             c.point = c.edgeA = c.edgeB = {};
-            out.push_back(std::move(c));
         }
+        out.push_back(std::move(c));
     }
     return out;
-}
-
-ParticleBlock::Pin pinNamed(const std::string& name) {
-    using Pin = ParticleBlock::Pin;
-    const std::string low = lower(name);
-    return low == "pintofloor" ? Pin::Floor : low == "pintotops" ? Pin::Tops : low == "pintopools" ? Pin::Pools : Pin::None;
 }
 
 // A block's attractors. Those of type 0 are left out. An old file has one without a type, and `hasPoint` says whether it
@@ -558,6 +544,30 @@ VisualEffect visualEffect(Reader& r, std::uint16_t effectVersion) {
 }
 
 } // namespace
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return out;
+}
+
+ParticleBlock::Pin pinNamed(std::string_view name) {
+    using Pin = ParticleBlock::Pin;
+    const std::string low = lower(name);
+    return low == "pintofloor" ? Pin::Floor : low == "pintotops" ? Pin::Tops : low == "pintopools" ? Pin::Pools : Pin::None;
+}
+
+std::optional<Collider::Kind> colliderNamed(std::string_view name) {
+    using Kind = Collider::Kind;
+    const std::string low = lower(name);
+    if (low == "plane") {
+        return Kind::Plane;
+    }
+    if (low == "walls" || low == "floors" || low == "wallsandfloors") {
+        return low == "walls" ? Kind::Walls : low == "floors" ? Kind::Floors : Kind::WallsAndFloors;
+    }
+    return std::nullopt;
+}
 
 float Curve::at(float t) const {
     if (values.empty()) {

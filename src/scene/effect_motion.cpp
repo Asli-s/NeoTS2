@@ -27,7 +27,7 @@ void moveStraight(Vec3& position, const Vec3& velocity, float seconds) {
 
 bool playableMotion(const std::vector<effects::Attractor>& attractors) {
     return std::all_of(attractors.begin(), attractors.end(), [](const effects::Attractor& a) {
-        return finite(a.point) && std::isfinite(a.range) && std::isfinite(a.killRadius) &&
+        return finite(a.point) && finite(a.direction) && std::isfinite(a.range) && std::isfinite(a.killRadius) &&
                std::all_of(a.strength.values.begin(), a.strength.values.end(), [](float v) { return std::isfinite(v); });
     });
 }
@@ -52,17 +52,19 @@ bool addPull(const std::vector<effects::Attractor>& attractors, const std::vecto
         const effects::Attractor& attractor = attractors[a];
         const Vec3 away{position[0] - points[a][0], position[1] - points[a][1], position[2] - points[a][2]};
         Vec3 towards{-away[0], -away[1], -away[2]};
-        if (attractor.type == 2) {
-            towards[0] = 0;
-        } else if (attractor.type == 3) {
-            towards[1] = towards[2] = 0;
+        if (attractor.type == 2 || attractor.type == 3) {
+            // Each axis by itself, so a slanted line or plane is only roughly one, as in the original.
+            for (std::size_t i = 0; i < 3; ++i) {
+                const float along = attractor.direction[i] * attractor.direction[i];
+                towards[i] *= attractor.type == 2 ? 1 - along : along;
+            }
         } else if (attractor.type == 4) {
             const float distance = length(away);
             if (distance == 0) {
                 // At the very centre any way out will do.
                 towards = {1, 0, 0};
             } else {
-                const float k = (1 - distance) / distance;
+                const float k = (attractor.direction[0] - distance) / distance;
                 towards = {away[0] * k, away[1] * k, away[2] * k};
             }
         }

@@ -28,21 +28,21 @@ constexpr float kOneStepDrag = 0.05f;  // a particle moves in one step unless it
 constexpr std::uint64_t kSmallStepFlags = 0x29000360;
 
 // How particles meet the terrain. The first seven of the block's terrain values are in TerrainMeeting's order.
-constexpr std::uint64_t kStayAboveGround = 0x40;  // a particle below the ground comes back up to it
-constexpr std::uint64_t kOnGround = 0x80;         // with kStayAboveGround: it always lies on the ground
-constexpr std::uint64_t kAvoidShallows = 0x100;   // it steers away from ground ahead
-constexpr std::uint64_t kStayInside = 0x200;      // it dies at the terrain's edge
-constexpr std::uint64_t kPinned = 0x400;          // it lies on the ground
-constexpr std::uint64_t kStartOnGround = 0x4000;
-constexpr std::uint64_t kStartOnWater = 0x8000;   // with kStartOnGround: on whichever is higher. A pulled particle's path lies on it
-constexpr std::uint64_t kStartAtDepth = 0x10000;  // only where the ground lies between two depths below the water
-constexpr std::uint64_t kStartsOnTerrain = 0x7C000;
-constexpr std::uint64_t kTerrainFlags = kStayAboveGround | kOnGround | kAvoidShallows | kStayInside | kPinned | kStartsOnTerrain;
+constexpr std::uint64_t kStayAboveGround = Block::kMeetsGround;  // a particle below the ground comes back up to it
+constexpr std::uint64_t kOnGround = Block::kLiesOnGround;  // with kStayAboveGround: it always lies on the ground
+constexpr std::uint64_t kAvoidShallows = Block::kAvoidsGround;  // it steers away from ground ahead
+constexpr std::uint64_t kStayInside = Block::kDiesOffTerrain;  // it dies at the terrain's edge
+constexpr std::uint64_t kPinned = Block::kPinnedToTerrain;  // it lies on the ground
+constexpr std::uint64_t kStartOnGround = Block::kStartPinnedToTerrain;
+constexpr std::uint64_t kStartOnWater = Block::kStartPinnedToWater;  // with kStartOnGround: on whichever is higher. A pulled particle's path lies on it
+constexpr std::uint64_t kStartAtDepth = Block::kStartHeights;  // only where the ground lies between two heights above the water
+constexpr std::uint64_t kAnyTerrainStart = 0x7C000;
+constexpr std::uint64_t kTerrainFlags = kStayAboveGround | kOnGround | kAvoidShallows | kStayInside | kPinned | kAnyTerrainStart;
 constexpr float kLeastPull = 0.001f;   // a weaker pull isn't steered
 constexpr std::size_t kLowestDepth = 8, kHighestDepth = 9;  // with kStartAtDepth, the ground's height minus the water's
 
 // Flags for behaviour not played yet: box sizes from the terrain (0x1000, 0x2000).
-constexpr std::uint64_t kNotPlayedFlags = 0x1000 | 0x2000;
+constexpr std::uint64_t kNotPlayedFlags = Block::kStartsOnTerrain | Block::kStartsOnWindySide;
 
 // The effect script's align values for a particle's effect turned along its flight, by the axis that follows it.
 constexpr std::uint8_t kAlignX = 2, kAlignY = 3, kAlignZ = 4;
@@ -466,7 +466,7 @@ bool MetaParticleEmitter::spawn(float agedBy) {
         p.position[i] = p.position[i] * own_.scale + own_.position[i];
     }
     p.velocity = turned(p.velocity, own_.rotation);
-    if ((b.flags & kStartsOnTerrain) && terrain_ && !onTerrain(p)) {
+    if ((b.flags & kAnyTerrainStart) && terrain_ && !onTerrain(p)) {
         return true;
     }
     if ((b.flags & Block::kHeadStart) && !fromPath && speed != 0) {

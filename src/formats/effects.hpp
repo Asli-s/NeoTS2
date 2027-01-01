@@ -55,6 +55,11 @@ struct CameraBlock {
     static constexpr std::uint32_t kHeadingOnly = 0x8;  // of that turn, only the one about the upright
     static constexpr std::uint32_t kTurns = 0x10;
     static constexpr std::uint32_t kLens = 0x20;
+    static constexpr std::uint32_t kOrbits = 0x40;
+    // What these are for is known only from the effect script's names, apart from kMovesView: the goal of the player's
+    // view follows the effect.
+    static constexpr std::uint32_t kSuspendsView = 0x80, kPicksView = 0x100, kSetsZoom = 0x200, kSetsTurn = 0x400;
+    static constexpr std::uint32_t kMovesView = 0x800, kTurnsView = 0x1000, kKeepsView = 0x2000;
     static constexpr std::uint32_t kNoStop = 0x8000;  // goes on until it is stopped
     static constexpr std::uint32_t kHoldsView = 0x10000;  // keeps a picture of the view as it starts, for a screen block to show
     static constexpr std::uint32_t kHoldsLastView = 0x20000;  // keeps a picture of its last view as it stops
@@ -96,16 +101,16 @@ struct Collider {
     std::string bounceEffect, deathEffect;
 };
 
-// A pull on each particle. Type 0 pulls only when told to by a script, which isn't done yet, and such attractors aren't
-// kept. Type 1 pulls towards `point`, which moves with the effect. The others stay at `point` and don't move with it: 2
-// pulls towards the line through it along x, 3 towards the plane through it across x, and 4 towards the sphere of
-// radius 1 around it. `strength` runs over the distance as a share of `range`, and is held past it. A particle closer
-// than `killRadius` dies.
+// A pull on each particle. Type 0 pulls only when told to by a script, which isn't done yet, and isn't kept. Type 1 pulls
+// towards `point`, which moves with the effect. The others stay where they are: 2 pulls towards the line through `point`
+// along `direction`, 3 towards the plane across it, 4 towards the sphere whose radius is the first part of `direction`.
+// `strength` runs over the distance as a share of `range`. A particle closer than `killRadius` dies.
 struct Attractor {
     std::uint8_t type = 0;
     std::array<float, 3> point{};
     Curve strength;
     float range = 1, killRadius = -1;
+    std::array<float, 3> direction{1, 0, 0};  // only an effect script can give another one
 };
 
 // Waves that move where a particle is drawn, not the particle itself: each adds amplitude * sin(t * frequency +
@@ -126,11 +131,14 @@ struct PathPoint {
 // What the fields not kept here do is not known yet, or not needed so far.
 struct ParticleBlock {
     static constexpr std::uint64_t kCollides = 0x18;  // either bit: `colliders` are met
+    static constexpr std::uint64_t kCollidesByName = 0x8;  // of those bits, the one a script sets
     static constexpr std::uint64_t kBursts = 0x1;     // emits `count` particles every `interval`
     static constexpr std::uint64_t kHoldCount = 0x2;  // keeps `count` particles alive, replacing the dead
     static constexpr std::uint64_t kModel = 0x400000;  // `texture` names a shape to draw instead of a sprite
     static constexpr std::uint64_t kMaterial = 0x200000;  // `texture` names a material for the sprite instead of a texture
     static constexpr std::uint64_t kAcceptsPicture = 0x1000000;  // a script can give it another texture, as balloons do
+    static constexpr std::uint64_t kAcceptsComposite = 0x2000000;
+    static constexpr std::uint64_t kLit = 0x800000;  // the effect script's -light
     static constexpr std::uint64_t kSustain = 0x4;     // holds its last cycle after `burstLimit`, instead of stopping
     static constexpr std::uint64_t kHeadStart = 0x20;  // starts half its stretched length ahead, so its tail is at the emitter
     static constexpr std::uint64_t kDirectionIsSpawn = 0x40;  // a particle flies away from where it started
@@ -274,6 +282,17 @@ struct MetaParticleBlock {
     static constexpr std::uint64_t kBursts = 0x1;     // makes `count` particles every `interval`
     static constexpr std::uint64_t kHeadStart = 0x10;  // starts half its size ahead along its flight
     static constexpr std::uint64_t kBall = 0x800;      // starts in a ball filling the spawn box
+    static constexpr std::uint64_t kCollides = 0x20;   // `colliders` are met
+    static constexpr std::uint64_t kMeetsGround = 0x40;
+    static constexpr std::uint64_t kLiesOnGround = 0x80;
+    static constexpr std::uint64_t kAvoidsGround = 0x100;
+    static constexpr std::uint64_t kDiesOffTerrain = 0x200;
+    static constexpr std::uint64_t kPinnedToTerrain = 0x400;
+    static constexpr std::uint64_t kStartsOnTerrain = 0x1000;
+    static constexpr std::uint64_t kStartsOnWindySide = 0x2000;
+    static constexpr std::uint64_t kStartPinnedToTerrain = 0x4000;
+    static constexpr std::uint64_t kStartPinnedToWater = 0x8000;
+    static constexpr std::uint64_t kStartHeights = 0x10000;  // only where the ground lies between two heights in `terrain`
     static constexpr std::uint64_t kHoldCount = 0x2;  // keeps `count` particles alive, replacing the dead
     static constexpr std::uint64_t kSustain = 0x4;    // holds its last cycle after `burstLimit`, instead of stopping
     static constexpr std::uint64_t kScaleWithSize = 0x80000;     // emission times the effect's scale
@@ -450,9 +469,12 @@ struct VisualEffect {
     static constexpr std::uint32_t kIgnoreScale = 0x100;
     static constexpr std::uint32_t kIgnoreOrientation = 0x200;
     static constexpr std::uint32_t kOrientZPole = 0x400;  // keeps only its turn about the vertical
+    static constexpr std::uint32_t kGameTime = 0x800;
     static constexpr std::uint32_t kRealTime = 0x1000;    // plays on while the game is paused
     static constexpr std::uint32_t kDetach = 0x2000;      // stays where it was first placed after starting
+    static constexpr std::uint32_t kNotifies = 0x4000;  // sends a message, not done yet
     static constexpr std::uint32_t kClampScreenSize = 0x8000;
+    static constexpr std::uint32_t kNoSmoothClamp = 0x10000;
 
     std::uint32_t flags = 0;
     std::uint16_t level = 0;  // the lowest Graphic Effects level that may play this record

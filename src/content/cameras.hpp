@@ -26,7 +26,10 @@ void readCamera(const std::filesystem::path& folder, std::string_view name, std:
 // Joined by instance from lowest to highest, so a higher one replaces an effect of the same name and level.
 [[nodiscard]] std::optional<effects::File> joinEffects(ResourceIndex& index);
 
-// The effects of the products, of the packages mods added and of the chosen Downloads, read when first needed.
+// Adds the effects of main.fx, read as in the original from the folder Plugins next to the newest product's program.
+void addEffectScript(const std::filesystem::path& installRoot, effects::File& into);
+
+// The effects of the products, of the packages mods added, of the chosen Downloads and of main.fx, read when first needed.
 class EffectsFiles {
 public:
     explicit EffectsFiles(const std::filesystem::path& installRoot);
@@ -37,6 +40,7 @@ public:
     [[nodiscard]] const effects::File* with(std::string_view name);
 
 private:
+    std::filesystem::path installRoot_;
     std::vector<std::filesystem::path> paths_;  // in opening order
     std::optional<effects::File> joined_;
     bool read_ = false;

@@ -121,10 +121,10 @@ HoodDrift::Step HoodDrift::step(const std::array<float, 3>& target, float second
     // A new particle takes the last drift's sway into the yaw, so the view doesn't jump.
     out.foldSway = spawnPending_;
     spawnPending_ = false;
-    if (camera_.flags & 0x40) {
+    if (camera_.flags & effects::CameraBlock::kOrbits) {
         out.sway = camera_.curves[5].at(clock_) * kPi / 180;
     }
-    if (camera_.flags & 0x800) {
+    if (camera_.flags & effects::CameraBlock::kMovesView) {
         out.goal = std::array<float, 3>{base_[0] + position_[0], base_[1] + position_[1], base_[2] + position_[2]};
     }
     return out;

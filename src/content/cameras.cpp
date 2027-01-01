@@ -4,6 +4,7 @@
 #include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "formats/effects_script.hpp"
 #include "paths/any_case.hpp"
 #include "paths/names.hpp"
 
@@ -200,7 +201,47 @@ std::optional<effects::File> joinEffects(ResourceIndex& index) {
     return joined;
 }
 
-EffectsFiles::EffectsFiles(const fs::path& installRoot) {
+void addEffectScript(const fs::path& installRoot, effects::File& into) {
+    auto folders = resFolders(findProducts(installRoot));
+    std::reverse(folders.begin(), folders.end());
+    std::error_code error;
+    for (const fs::path& res : folders) {
+        const fs::path programs = paths::anyCase(res.parent_path().parent_path() / "TSBin");
+        if (!fs::is_directory(programs, error)) {
+            continue;
+        }
+        const fs::path folder = programs / "Plugins";
+        // A script can only include files of its own folder and the folders in it.
+        const auto open = [&](std::string_view name) -> std::optional<std::string> {
+            constexpr std::uintmax_t kLargest = 8u << 20;
+            std::string path(name);
+            std::replace(path.begin(), path.end(), '\\', '/');
+            const fs::path inside = paths::pathFromUtf8(path).value_or(fs::path()).lexically_normal();
+            if (inside.empty() || inside.has_root_path() || *inside.begin() == "..") {
+                return std::nullopt;
+            }
+            std::error_code ec;
+            const fs::path file = paths::anyCase(folder / inside);
+            if (!fs::is_regular_file(file, ec) || fs::file_size(file, ec) > kLargest || ec) {
+                return std::nullopt;
+            }
+            std::ifstream in(file, std::ios::binary);
+            std::ostringstream text;
+            text << in.rdbuf();
+            return std::move(text).str();
+        };
+        if (const auto text = open("main.fx")) {
+            const auto report = effects::addScript(into, *text, open);
+            diag::info(std::format("effects: {} from {}", report.effects, diag::utf8(folder / "main.fx")));
+            if (!report.error.empty()) {
+                diag::warnOnce(std::format("effects: {} stops at line {}, and the effects after it are missing: {}", report.file.empty() ? "main.fx" : report.file, report.line, report.error));
+            }
+        }
+        return;
+    }
+}
+
+EffectsFiles::EffectsFiles(const fs::path& installRoot) : installRoot_(installRoot) {
     const auto products = findProducts(installRoot);
     for (const auto& res : resFolders(products)) {
         if (fs::path file = paths::anyCase(res / "Effects" / "effects.package"); fs::is_regular_file(file)) {
@@ -234,6 +275,7 @@ const effects::File* EffectsFiles::all() {
     }
     joined_ = joinEffects(index);
     if (joined_) {
+        addEffectScript(installRoot_, *joined_);
         diag::info(std::format("effects: {} files, {} from Downloads, {} names, read in {:.0f} ms", paths_.size() + downloads.size(), downloads.size(),
                                joined_->names.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
     }

@@ -282,6 +282,10 @@ add_library(ts2formats
     src/formats/nhood_objects.cpp
     src/formats/city_file.cpp
     src/formats/effects.cpp
+    src/formats/effects_script.cpp
+    src/formats/effects_script_blocks.cpp
+    src/formats/effects_script_line.cpp
+    src/formats/effects_script_particles.cpp
     src/formats/ui_script.cpp
     src/formats/cursor.cpp
     src/formats/saved_camera.cpp
@@ -748,7 +752,7 @@ if(NEOTS2_FUZZ)
     foreach(target qfs_fuzz dbpf_fuzz cobject_fuzz bhav_fuzz str_fuzz bcon_fuzz fcns_fuzz glob_fuzz objd_fuzz
                    objt_fuzz objm_fuzz xobj_fuzz wallgraph_fuzz array3d_fuzz srel_fuzz sdsc_fuzz fami_fuzz famt_fuzz slot_fuzz swaf_fuzz want_trees_fuzz propset_fuzz ttab_fuzz luascript_fuzz ngbh_fuzz datatables_fuzz scenegraph_fuzz stringmap_fuzz walllayer_fuzz namemap_fuzz fencepostlayer_fuzz roofs_fuzz terrain_fuzz reia_fuzz
                    anim_fuzz image_fuzz lot_description_fuzz nhood_objects_fuzz nhood_terrain_fuzz objf_fuzz reference_list_fuzz simi_fuzz business_fuzz weather_fuzz neighborhood_id_fuzz camera_config_fuzz nhood_paint_rules_fuzz ui_script_fuzz cursor_fuzz effects_fuzz
-                   neighbor_remap_fuzz face_shape_fuzz cinematic_scene_fuzz rcol_fuzz pe_version_fuzz city_file_fuzz)
+                   neighbor_remap_fuzz face_shape_fuzz cinematic_scene_fuzz rcol_fuzz pe_version_fuzz city_file_fuzz effects_script_fuzz)
         add_executable(${target} fuzz/${target}.cpp)
         target_link_libraries(${target} PRIVATE ts2formats project_warnings)
     endforeach()
@@ -851,7 +855,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/edge_scroll_tests.cpp tests/window_size_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/hood_objects_tests.cpp tests/delete_place_tests.cpp tests/effect_weather_tests.cpp tests/neighborhood_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp tests/wall_tool_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp app/wall_tool.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/edge_scroll_tests.cpp tests/window_size_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/hood_objects_tests.cpp tests/delete_place_tests.cpp tests/effect_weather_tests.cpp tests/neighborhood_weather_tests.cpp tests/effect_motion_tests.cpp tests/effects_script_tests.cpp tests/gamepad_tests.cpp tests/wall_tool_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp app/wall_tool.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.

@@ -17,6 +17,7 @@ constexpr std::size_t kMostPerModel = 64;
 // decorations showing it.
 constexpr std::size_t kMostOfOneModel = 1024;
 constexpr int kMostNesting = 16;
+constexpr int kMostSteps = 20000;  // against effects that name themselves or each other many times
 constexpr std::string_view kModelSuffix = "_cres";
 
 using Counts = std::map<std::string, std::size_t>;
@@ -61,16 +62,22 @@ std::size_t mostParticles(const Block& b) {
 
 // How many of each model the effect can show at once, at most. Every part counts, whatever the
 // state, level of detail or group picks.
-Counts modelCounts(const effects::File& file, std::string_view name, int nesting) {
+Counts modelCounts(const effects::File& file, std::string_view name, int nesting, int& stepsLeft) {
     Counts out;
+    if (nesting >= kMostNesting || stepsLeft <= 0) {
+        return out;
+    }
     const effects::VisualEffect* effect = file.find(name);
     if (effect == nullptr || nesting >= kMostNesting) {
         return out;
     }
     for (const auto& c : effect->components) {
+        if (--stepsLeft < 0) {
+            break;
+        }
         const auto index = static_cast<std::size_t>(c.index);
         if (c.type == 0) {
-            addCounts(out, modelCounts(file, c.name, nesting + 1), 1);
+            addCounts(out, modelCounts(file, c.name, nesting + 1, stepsLeft), 1);
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Model) && c.index >= 0 && index < file.models.size()) {
             addCounts(out, {{file.models[index].model, 1}}, 1);
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Particles) && c.index >= 0 && index < file.particles.size()) {
@@ -80,12 +87,15 @@ Counts modelCounts(const effects::File& file, std::string_view name, int nesting
             }
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::MetaParticles) && c.index >= 0 && index < file.metaParticles.size()) {
             const auto& meta = file.metaParticles[index];
-            addCounts(out, modelCounts(file, meta.effect, nesting + 1), mostParticles(meta));
+            addCounts(out, modelCounts(file, meta.effect, nesting + 1, stepsLeft), mostParticles(meta));
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Sequence) && c.index >= 0 && index < file.sequences.size()) {
             // A replaced item can finish while the next plays, so every item counts.
             for (const auto& item : file.sequences[index].items) {
+                if (--stepsLeft < 0) {
+                    break;
+                }
                 if (!item.effect.empty()) {
-                    addCounts(out, modelCounts(file, item.effect, nesting + 1), 1);
+                    addCounts(out, modelCounts(file, item.effect, nesting + 1, stepsLeft), 1);
                 }
             }
         }
@@ -97,7 +107,8 @@ Counts modelCounts(const effects::File& file, std::string_view name, int nesting
 
 std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& file, const std::string& effect) {
     std::size_t added = 0;
-    for (const auto& [model, count] : modelCounts(file, effect, 0)) {
+    int stepsLeft = kMostSteps;
+    for (const auto& [model, count] : modelCounts(file, effect, 0, stepsLeft)) {
         const std::string name = modelName(model);
         const int mesh = builder.model(name, {});
         if (mesh < 0) {
@@ -123,7 +134,8 @@ std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& fi
 }
 
 bool EffectModels::reserveCopies(Scene& scene, const effects::File& file, const std::string& effect) {
-    const Counts counts = modelCounts(file, effect, 0);
+    int stepsLeft = kMostSteps;
+    const Counts counts = modelCounts(file, effect, 0, stepsLeft);
     for (const auto& [model, count] : counts) {
         const auto kept = models_.find(lower(model));
         if (kept == models_.end() || kept->second.instances.empty() || kept->second.instances.front() >= scene.instances.size()) {

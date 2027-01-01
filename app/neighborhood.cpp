@@ -40,6 +40,7 @@ namespace {
 // The effect the game plays when a neighborhood opens: its sky and weather.
 constexpr std::string_view kSkyEffect = "neighborhoodfxdaynight";
 constexpr int kMostSkyNesting = 8;
+constexpr int kMostSkyParts = 20000;
 constexpr std::uint8_t kSkyboxMode = 5;
 
 // Whether the neighborhood was saved at night (its Neighborhood ID). Day when it can't be read.
@@ -177,17 +178,20 @@ std::optional<NeighborhoodTime> neighborhoodTime(const ts2::content::Lighting& l
 }
 
 // The texture of the first skybox screen layer `name` plays in `state`, or empty.
-std::string skyboxTexture(const ts2::effects::File& file, std::string_view name, std::uint32_t state, int nesting) {
+std::string skyboxTexture(const ts2::effects::File& file, std::string_view name, std::uint32_t state, int nesting, int& partsLeft) {
     const ts2::effects::VisualEffect* effect = nesting < kMostSkyNesting ? file.find(std::string(name)) : nullptr;
     if (effect == nullptr) {
         return {};
     }
     for (const auto& c : effect->components) {
+        if (--partsLeft < 0) {
+            break;
+        }
         if ((state & c.stateMask) != c.state) {
             continue;
         }
         if (c.type == 0) {
-            if (auto texture = skyboxTexture(file, c.name, state, nesting + 1); !texture.empty()) {
+            if (auto texture = skyboxTexture(file, c.name, state, nesting + 1, partsLeft); !texture.empty()) {
                 return texture;
             }
         } else if (c.type == static_cast<std::uint8_t>(ts2::effects::BlockType::Screen) && c.index >= 0 &&
@@ -207,7 +211,8 @@ std::vector<ts2::scene::Image> neighborhoodSky(ts2::scene::SceneBuilder& builder
     if (file == nullptr) {
         return {};
     }
-    const std::string texture = skyboxTexture(*file, kSkyEffect, neighborhoodEffectState(night), 0);
+    int partsLeft = kMostSkyParts;
+    const std::string texture = skyboxTexture(*file, kSkyEffect, neighborhoodEffectState(night), 0, partsLeft);
     return texture.empty() ? std::vector<ts2::scene::Image>{} : builder.assets().textureFaces(texture);
 }
 
