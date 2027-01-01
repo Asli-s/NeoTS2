@@ -40,8 +40,8 @@ constexpr std::uint8_t kHeld = 0x01;
 // Where the fear places start in WantsState::slotNodes.
 constexpr std::size_t kFearSlots = 1000;
 // Candidates and the records they come from stop at this many, so a broken history can't make a
-// refill without end.
-constexpr std::size_t kMaxItems = 200000;
+// refill without end. A Sim of a long played neighborhood can need more than half a million.
+constexpr std::size_t kMaxItems = 2000000;
 // One sim hour in history time.
 constexpr std::int32_t kHour = 3600;
 

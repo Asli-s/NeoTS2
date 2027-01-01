@@ -5064,6 +5064,16 @@ void unusedWantRecordsAreDropped() {
     ts2::sim::wantHistory(world, 27).time = 1500 + 2 * 3600;
     refill();
     CHECK(records[kTrigger][0].flags == 8);
+
+    ts2::sim::wantHistory(world, 27).time = 2000;
+    records[kTrigger].clear();
+    records[kChild].clear();
+    for (std::int32_t i = 1; i <= 700; ++i) {
+        records[kTrigger].push_back(record(kTrigger, i));
+        records[kChild].push_back(record(kChild, 1000 + i));
+    }
+    refill();
+    CHECK(records[kTrigger][1].flags == 8 && records[kChild][0].flags == 8 && records[kChild].back().flags == 0);
 }
 
 void objectWantsMetWithoutAnObjectAreHad() {
